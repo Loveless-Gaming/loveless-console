@@ -9,7 +9,7 @@
 
 One console for 18 modded PC games: a live log while you play, a check of your setup before you start, and crashes explained in plain language.
 
-This page holds the downloads and the release notes. The source isn't public.
+This page holds the downloads, the release notes and the source. The source here is 2.1.0; the newest download is still 2.0.0. What changed in between is in the [changelog](CHANGELOG.md).
 
 ![The live window: load steps, errors with the name of the mod, and a crash with the first mod in the stack](screenshots/live.png)
 
@@ -62,6 +62,44 @@ For Windows, 64-bit. The README in the zip explains the rest, game by game.
 
 The pictures show the program's own output for a made-up Terraria setup. The mods in it don't exist.
 
+## <img src=".github/readme/ico-start.png" width="28" alt=""> Run it from the source
+
+1. Install [Python](https://www.python.org/downloads/) 3.8 or newer and tick "Add python.exe to PATH". The console needs nothing else.
+2. Get the source: **Code**, then **Download ZIP**, and unzip it. Or run `git clone https://github.com/Loveless-Gaming/loveless-console`.
+3. Double-click the `.bat` file of your game, or `Loveless Console.bat` for a menu.
+
+`py -m loveless_console --help` lists the options. Settings, history and save backups go into a `data` folder next to the `.bat` files.
+
+A console run from the source never updates itself. Get the new source when you want it.
+
+One difference from the 2.0.0 download: the source has a character editor for Hellgate: London (`E`). It changes a save, but only when you confirm it, with the game closed, and after copying the save to `data`.
+
+## <img src=".github/readme/ico-tools.png" width="28" alt=""> Compile it yourself
+
+For Windows, 64-bit:
+
+```
+py -m pip install -r requirements.txt
+py build.py
+```
+
+This makes the folder `build\Loveless Mod Console`, which runs without Python. The compiler is [Nuitka](https://nuitka.net). It may download a C compiler the first time, and the compile takes some minutes. The program can hold the path of the folder it was made in: if you want to share it, build with `--out` in a folder without your name in it.
+
+The updater is left out of a program you make yourself, so our updates never replace your version. Only the downloads from Loveless Gaming update themselves, from 2.1.0 on, and they accept only versions signed by us. The signing key isn't in this repository.
+
+## <img src=".github/readme/ico-folder.png" width="28" alt=""> Where to look
+
+| Folder or file | What's in it |
+|---|---|
+| `loveless_console/core` | What all games share: following the logs (`tail.py`), sorting the lines (`analyzer.py`), crash dumps (`dumps.py`), save backups (`saves.py`), the window (`ui.py`) and the report (`report.py`) |
+| `loveless_console/games` | One folder per game. `rules.py` says what a log line means and what to do about it, `__init__.py` finds the game and checks the setup |
+| `loveless_console/core/pack.py` | What a game folder has to provide. Start here to add a game; `tests/demo_pack.py` is a small example |
+| `docs/MANUAL.md` | Every key, option and setting, game by game, and the credits |
+| `tests` | `py -m pytest tests` runs them. They use made-up data. The tests that read real play sessions aren't here |
+| `build.py` | Makes the program that runs without Python |
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
+
 ## <img src=".github/readme/ico-folder.png" width="28" alt=""> Remove it
 
 Delete the folder. Save backups are in its `data` folder, so copy those first if you want to keep them. If you used `Enable-CrashDumps.bat`, run `Enable-CrashDumps.bat off` before you delete it.
@@ -70,9 +108,13 @@ Delete the folder. Save backups are in its `data` folder, so copy those first if
 
 Ask in the [Loveless Gaming Discord](https://discord.gg/qcmgVa2Fx6). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
----
+## License
 
-© 2026 Loveless Gaming. All rights reserved. Free to use; please don't re-upload or modify it. See [LICENSE.txt](LICENSE.txt). No games and no mods are included.
+© 2026 Loveless Gaming. Free software under the [GNU General Public License](LICENSE), version 3 or later, without any warranty. You may use, study, change and share it; a changed version you share has to stay under the GPL, with its source.
+
+The license covers the code. The Loveless Gaming name, logo and artwork, and the pictures on this page, are not part of it: please give your own version its own name and look.
+
+No games and no mods are included. The 2.0.0 download came out under an older license, which is in its zip.
 
 Made with AI assistance (Claude), with artwork made in Google Gemini. This is a fan-made tool: it isn't made or endorsed by the makers of these games or their mods.
 
