@@ -9,7 +9,7 @@
 
 One console for 18 modded PC games: a live log while you play, a check of your setup before you start, and crashes explained in plain language.
 
-This page holds the downloads, the release notes and the source. The source here is 2.1.0; the newest download is still 2.0.0. What changed in between is in the [changelog](CHANGELOG.md).
+This page holds the downloads, the release notes and the source. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ![The live window: load steps, errors with the name of the mod, and a crash with the first mod in the stack](screenshots/live.png)
 
@@ -40,11 +40,14 @@ This page holds the downloads, the release notes and the source. The source here
 
 For Windows, 64-bit. The README in the zip explains the rest, game by game.
 
+Coming from 2.0.0? Close the console, unzip the new version to a new place, and move the `data` folder from the old one next to the new `.bat` files. Then delete the old folder. After that, updates come in by themselves.
+
 ## <img src=".github/readme/ico-shield.png" width="28" alt=""> Before you download
 
-- **It isn't signed.** Windows may show a blue "Windows protected your PC" window the first time: click **More info**, then **Run anyway**. To check your download, run `Get-FileHash <the zip>` in PowerShell and compare the result with `SHA256SUMS.txt` next to the zip.
-- **It reads, it doesn't change.** Your game, mods and saves stay as they are; everything it writes goes into the `data` folder next to the program. There's one exception: for Kenshi, it moves the log of the Sentient Sands mod aside once that log passes 20 MB. `"side_log_max_mb": 0` in the settings turns that off.
-- **It goes online only when you ask,** with the online check (`O`). That looks up mod versions and sends only public mod numbers. No account, no statistics, no automatic updates.
+- **Windows doesn't know it.** It has no paid Windows certificate, so Windows may show a blue "Windows protected your PC" window the first time: click **More info**, then **Run anyway**. To check your download, run `Get-FileHash <the zip>` in PowerShell and compare the result with `SHA256SUMS.txt` next to the zip.
+- **It reads, it doesn't change.** Your game, mods and saves stay as they are; everything it writes goes into the `data` folder next to the program. There are two exceptions. The Hellgate: London character editor (`E`) changes a save, but only when you confirm it, with the game closed, and after copying the save to `data`. And for Kenshi, it moves the log of the Sentient Sands mod aside once that log passes 20 MB; `"side_log_max_mb": 0` in the settings turns that off.
+- **When it goes online:** to look for a new version of itself (while it is open and no game runs, at most every 6 hours), and when you ask for the online check (`O`), which sends only public mod numbers. No account, no statistics. GitHub sees your internet address, as with any download.
+- **It updates itself.** Only versions signed by Loveless Gaming are accepted, they go in at the next start, and the version before is kept. `+` in the console looks now, goes back to the version before, or switches updates off (`+`, then `o`). 2.0.0 doesn't do this.
 - **`Enable-CrashDumps.bat` is optional** and never runs by itself. It changes one Windows setting, so Windows keeps a small file when a program crashes. That helps the console name what crashed.
 
 ## <img src=".github/readme/ico-tools.png" width="28" alt=""> What it does
@@ -55,6 +58,7 @@ For Windows, 64-bit. The README in the zip explains the rest, game by game.
 - Remembers your last good setup, and lists what changed since then.
 - Backs up your saves while you play, in the games where it can.
 - Makes a share file for getting help, with your name, PC name, Steam IDs and folder paths removed.
+- Edits a Hellgate: London character: palladium, unspent stat and skill points, and attributes.
 
 | Before you play | After a crash |
 |---|---|
@@ -71,8 +75,6 @@ The pictures show the program's own output for a made-up Terraria setup. The mod
 `py -m loveless_console --help` lists the options. Settings, history and save backups go into a `data` folder next to the `.bat` files.
 
 A console run from the source never updates itself. Get the new source when you want it.
-
-One difference from the 2.0.0 download: the source has a character editor for Hellgate: London (`E`). It changes a save, but only when you confirm it, with the game closed, and after copying the save to `data`.
 
 ## <img src=".github/readme/ico-tools.png" width="28" alt=""> Compile it yourself
 

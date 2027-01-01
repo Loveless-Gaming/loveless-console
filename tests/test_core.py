@@ -628,3 +628,202 @@ def test_clean_quit_with_exit_minus_one_becomes_the_known_good_run():
     finally:
         monitor_mod.IS_WIN, monitor_mod.time.sleep = old, real_sleep
         shutil.rmtree(root)
+
+
+# ---------------------------------------------------------------- 2026-12-31 audit, P0-2: a finished run is never lost
+def _finish_with_a_failure(patch_target, patch_name, boom):
+    """The game closed; one step of the post-mortem raises. The run must still get exactly one history row, the monitor
+    must go back to waiting, and calling finish again (the monitor retries every tick) must not add a second row."""
+    from loveless_console.core import analyzer as analyzer_mod
+    root, pack = setup()
+    log = os.path.join(root, 'user', 'game.log')
+    open(log, 'w').write(LOG.replace('[10:05:00] FATAL: out of memory in mods/BigMap\n', '[10:30:00] Shutdown complete\n'))
+    mon = Monitor(pack, {'no_gpu': True, 'no_events': True, 'no_preflight': True, 'no_saves': True})
+    events = []
+    mon.listeners.append(lambda k, p: events.append(k))
+    target = {'analyzer': analyzer_mod.Analyzer, 'archive': monitor_mod.archive}[patch_target]
+    real, real_sleep = getattr(target, patch_name), monitor_mod.time.sleep
+    monitor_mod.time.sleep = lambda s: None
+    try:
+        mon.begin_session()
+        mon.tick()
+        mon.proc, mon.exit_code = None, 0
+        setattr(target, patch_name, boom)
+        try:
+            pm = mon.finish_session(reason='the game closed')
+            again = mon.finish_session(reason='the game closed')
+            mon._check_end()
+        finally:
+            setattr(target, patch_name, real)
+        rows = mon.history.runs()
+        assert len(rows) == 1, rows
+        assert mon.state == 'waiting'
+        assert pm is not None and again is pm
+        assert 'POST-MORTEM' in '\n'.join(postmortem_text(pack, pm))       # the fallback still renders
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            uimod.ConsoleUI(mon, {'nocolor': True}).show_postmortem(pm)
+        assert 'error' in events
+        return rows[0]
+    finally:
+        monitor_mod.time.sleep = real_sleep
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_run_is_recorded_when_the_analysis_fails():
+    def boom(self):
+        raise RuntimeError('sections broke')
+    r = _finish_with_a_failure('analyzer', 'sections', boom)
+    assert r['verdict'] == 'unknown' and 'sections broke' in r['cause'], r
+    assert not r.get('blessed')
+
+
+def test_run_is_recorded_when_session_rotation_fails():
+    def boom(*a, **k):
+        raise PermissionError('the folder is in use')
+    r = _finish_with_a_failure('archive', 'rotate', boom)
+    assert r['verdict'] == 'clean', r                                  # the post-mortem itself was fine
+
+
+def test_quit_during_the_wait_after_the_game_closed_warns():
+    """The game has exited but the run is still open (the 8 s / 75 s hand-over wait): quitting would lose it, so ask."""
+    root, pack = setup()
+    mon = Monitor(pack, {'no_gpu': True, 'no_events': True, 'no_preflight': True, 'no_saves': True, 'no_archive': True})
+    try:
+        ui = uimod.ConsoleUI(mon, {'nocolor': True})
+        mon.state, mon.proc = 'running', None
+        asked = []
+
+        class FakeKeys:
+            def wait(self, timeout=None):
+                asked.append(1)
+                return 'n'
+        ui.keys = FakeKeys()
+        q = next(k for k, (_, a) in ui.keys_map.items() if a == 'quit')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert ui.key(q) is True          # 'n': keep running
+        assert asked and 'Quit anyway' in buf.getvalue()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- 2026-12-31 audit, whole-Hub P0-1: save backups
+def _guard(root, keep=1):
+    from loveless_console.core.saves import SaveGuard, SaveSet
+    d = os.path.join(root, 'saves')
+    os.makedirs(d, exist_ok=True)
+    return d, SaveGuard([SaveSet('slots', d, r'\.sav$')], os.path.join(root, 'backups'), keep=keep)
+
+
+def _write_save(d, data, age_s):
+    p = os.path.join(d, 'slot1.sav')
+    open(p, 'wb').write(data)
+    t = time.time() - age_s
+    os.utime(p, (t, t))
+    return p
+
+
+def test_failed_save_copy_is_not_a_backup_and_keeps_the_good_ones():
+    from loveless_console.core import saves as saves_mod
+    root = tempfile.mkdtemp(prefix='lmc-sv-')
+    real = saves_mod.copy
+    try:
+        d, sg = _guard(root, keep=1)
+        _write_save(d, b'a' * 1000, 100)
+        first = sg.poll(settle_s=3)
+        assert first and first[0]['backup'] and os.path.isfile(os.path.join(first[0]['backup'], 'slot1.sav'))
+        good = first[0]['backup']
+
+        def locked(src, dst):               # the folder is made, then the copy fails (save locked, disk full)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            return False
+        saves_mod.copy = locked
+        _write_save(d, b'b' * 1000, 50)
+        ev = sg.poll(settle_s=3)[0]
+        assert ev['backup'] is None, ev
+        assert ev['warning'] and 'not backed up' in ev['warning'], ev
+        assert os.path.isfile(os.path.join(good, 'slot1.sav')), 'rotation deleted the good backup'
+        base = os.path.dirname(good)
+        assert sorted(os.listdir(base)) == [os.path.basename(good)], os.listdir(base)     # no empty or .part folder left
+        # the same save, now readable: it is backed up (an empty folder from before is not taken as a finished backup)
+        saves_mod.copy = real
+        name, g = next(iter(sg.sets[0].scan().items()))
+        dst = sg.backup(sg.sets[0], name, g)
+        assert dst and os.path.isfile(os.path.join(dst, 'slot1.sav'))
+        assert not os.path.exists(good)                                  # keep=1: the older one goes only now
+    finally:
+        saves_mod.copy = real
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_empty_leftover_backup_folder_is_redone():
+    root = tempfile.mkdtemp(prefix='lmc-sv-')
+    try:
+        d, sg = _guard(root, keep=3)
+        _write_save(d, b'a' * 1000, 100)
+        name, g = next(iter(sg.sets[0].scan().items()))
+        dst = os.path.join(sg.backup_dir, 'slots', name, time.strftime('%Y-%m-%d_%H%M%S', time.localtime(g['mtime'])))
+        os.makedirs(dst)                     # what a failed copy left behind before 2.1
+        assert sg.backup(sg.sets[0], name, g) == dst
+        assert os.path.isfile(os.path.join(dst, 'slot1.sav'))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- 2026-12-31 audit, console P0-1: per-game LocalDumps
+def test_per_game_localdumps_folder_is_searched(monkeypatch):
+    from loveless_console.core import paths
+    root, pack = setup()
+    try:
+        own = os.path.join(root, 'own-dumps')
+        os.makedirs(own)
+        exe = pack.process_names[0]
+        open(os.path.join(own, '%s.4242.dmp' % exe), 'wb').write(b'MDMP')
+        monkeypatch.setattr(paths, '_localdumps_value',
+                            lambda e, name: own if (e or '').lower() == exe.lower() and name == 'DumpFolder' else None)
+        assert own in pack.all_dump_dirs()
+        mon = Monitor(pack, {'no_gpu': True, 'no_events': True, 'no_preflight': True, 'no_saves': True, 'no_archive': True})
+        assert [os.path.basename(p) for p in mon.new_dumps(time.time() - 60)] == ['%s.4242.dmp' % exe]
+        # a folder given twice (a pack that already lists it) is read once
+        monkeypatch.setattr(type(pack), 'dump_dirs', lambda self: [own.upper() + os.sep])
+        assert len(pack.all_dump_dirs()) == 1
+        assert 'own-dumps' in pack.no_dump_hint()                       # the hint names where Windows sends them
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_session_folders_left_without_a_row_are_recorded_once_at_start():
+    """2026-12-31 audit P0-2, third part: a console closed mid-run (or a PC that restarted) leaves a session folder with
+    logs but no post-mortem and no history row. At the next start each such folder newer than the last row gets one
+    "unknown" row, in time order; older ones, finished ones and one still being written are left alone; a second start
+    adds nothing; nothing is blessed."""
+    root, pack = setup()
+    try:
+        mon = Monitor(pack, {'no_gpu': True, 'no_events': True, 'no_preflight': True, 'no_saves': True})
+        mon.history.add({'start': '2026-12-01 10:00:00', 'ended': '2026-12-01 10:30:00', 'verdict': 'clean', 'phases': []})
+        old = time.time() - 3600
+
+        def folder(name, files, mtime=old):
+            d = os.path.join(pack.ctx.sessions_dir, name)
+            for rel in files:
+                p = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                open(p, 'w').write('x')
+                os.utime(p, (mtime, mtime))
+            return d
+        folder('2026-11-30_100000', ['logs/game.log'])                           # before the last row: left alone
+        lost = folder('2026-12-02_100000', ['logs/game.log'])                    # lost: recorded
+        lost2 = folder('2026-12-02_120000_demo', ['logs/game.log'])              # lost, with a label: recorded
+        folder('2026-12-03_100000', ['logs/game.log', 'postmortem.json'])        # finished: it has its row already
+        folder('2026-12-04_100000', ['logs/game.log'], mtime=time.time())        # still being written (another window)
+        mon.attach_existing()
+        rows = mon.history.runs()
+        assert [r['start'] for r in rows] == ['2026-12-01 10:00:00', '2026-12-02 10:00:00', '2026-12-02 12:00:00'], rows
+        assert all(r['verdict'] == 'unknown' and not r.get('blessed') for r in rows[1:]), rows
+        assert rows[1]['session_dir'] == lost and rows[2]['session_dir'] == lost2
+        assert 'closed' in rows[1]['cause']
+        Monitor(pack, {'no_gpu': True, 'no_events': True, 'no_preflight': True, 'no_saves': True}).attach_existing()
+        assert len(mon.history.runs()) == 3                                      # a second start adds nothing
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

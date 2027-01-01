@@ -161,6 +161,12 @@ the items' mods), and names the mod behind NPC loadouts (the mod whose file defi
 "function x is not loaded", and script callbacks: the winning scripts are searched for
 `RegisterScriptCallback("name"`; one script names its mod, a few are listed, many are counted.
 
+The GAMMA pre-flight compares your mod list with the one the GAMMA launcher installed. Each finding says how much of it comes
+from your mods (your own, or GAMMA mods that ship switched off) and how much is in GAMMA itself; a finding that is all in GAMMA
+itself drops one level. After a launcher update it reports your mods that are missing from `modlist.txt`, and mods that went
+back to an older version than the console saw before. It also warns about mods and settings that Alife Plus's readme says not to
+combine with it. To keep a mod without a warning, add its folder name to `"accepted_mods"` in `data\gamma\settings.json`.
+
 Subnautica (BepInEx + Nautilus, mods in Vortex) adds `M` mods (what Vortex deployed, mods installed or updated in the last
 week, two versions of one mod, a patch whose DLL replaced the real mod's), `N` Nautilus clashes (item names, recipes and
 entries two mods both register), `W` world structures (how much of each Epic Structure Loader file loaded last session),

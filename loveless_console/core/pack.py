@@ -103,6 +103,21 @@ class GamePack:
         from .paths import crash_dump_dir
         return [crash_dump_dir()]
 
+    def all_dump_dirs(self):
+        """Where to look for this game's dumps: dump_dirs() plus every folder the registry sends them to (a per-game
+        LocalDumps key overrides the default folder, so without it those dumps were never found). Each folder once."""
+        import os
+        from .paths import wer_dump_dirs
+        out, seen = [], set()
+        for d in list(self.dump_dirs() or []) + wer_dump_dirs(self.process_names):
+            if not d:
+                continue
+            k = os.path.normcase(os.path.normpath(d))
+            if k not in seen:
+                seen.add(k)
+                out.append(d)
+        return out
+
     def dump_filter(self, filename):
         """Only dumps that belong to this game (default: the name starts with one of the exe names)."""
         f = filename.lower()
@@ -110,7 +125,11 @@ class GamePack:
 
     def no_dump_hint(self):
         """One sentence for a crash that left no dump: how to get one next time, or why there is none."""
-        from .paths import windows_keeps_dumps
+        from .paths import windows_keeps_dumps, wer_dump_dirs
+        own = wer_dump_dirs(self.process_names)
+        if own:
+            return ('Windows is set to keep this game\'s crash dumps in %s but has none for this crash; a game\'s own '
+                    'crash reporter can catch it first.' % '; '.join(own))
         if windows_keeps_dumps():
             return ('Windows is already set to keep crash dumps but has none for this crash; a game\'s own crash reporter can '
                     'catch it first.')

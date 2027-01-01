@@ -453,7 +453,7 @@ def run_mode(pack, a, updates=None):
         return 0
 
     if a.dumps or a.dump_file:
-        ps = [a.dump_file] if a.dump_file else dumps.find_dumps(pack.dump_dirs(), pack.dump_filter)
+        ps = [a.dump_file] if a.dump_file else dumps.find_dumps(pack.all_dump_dirs(), pack.dump_filter)
         lines, kinds, infos = dumps.listing(ps[-30:], pack.dump_families, pack.dump_notes, pack.dump_readers)
         if a.json:
             for info in infos:
@@ -482,7 +482,9 @@ def run_mode(pack, a, updates=None):
         sg = SaveGuard(pack.save_sets(), ctx.save_backup_dir, keep=ctx.settings.get('keep_save_backups', 10))
         done = sg.backup_all(include_auto=True)
         say('%d save(s) copied to %s' % (len(done), ctx.save_backup_dir))
-        return 0
+        for f in sg.failed:
+            say('! not backed up: %s' % f)
+        return 1 if sg.failed else 0
 
     if a.ledger:
         th = vram.Thresholds(ctx.settings, vram.card_gb())

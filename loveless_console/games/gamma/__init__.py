@@ -73,6 +73,29 @@ class GammaPaths:
         self.user_ltx = os.path.join(self.appdata, 'user.ltx')
 
 
+def _github(path):
+    import urllib.request
+    req = urllib.request.Request('https://api.github.com/repos/' + path,
+                                 headers={'User-Agent': 'loveless-mod-console', 'Accept': 'application/vnd.github+json'})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read().decode('utf-8'))
+
+
+def gamma_update_lines(sha, d):
+    """d: GitHub's comparison of the installed GAMMA version with the released one."""
+    n = d.get('ahead_by', 0)
+    if not n:
+        return ['GAMMA: up to date (%s)' % sha[:9]]
+    commits = d.get('commits') or []
+    when = commits[-1]['commit']['committer']['date'][:10] if commits else '?'
+    out = ['GAMMA: %d change(s) released since your version (%s), the newest on %s. Newest first:' % (n, sha[:9], when)]
+    out += ['  - ' + c['commit']['message'].splitlines()[0][:100] for c in reversed(commits)
+            if not c['commit']['message'].startswith('Merge ')][:8]
+    out.append('Before you update: back up modlist.txt, your MCM values mod and your saves. The launcher leaves mods it does not '
+               'know out of the list; run the pre-flight (k) afterwards.')
+    return out
+
+
 class Pack(GamePack):
     id = 'gamma'
     name = 'S.T.A.L.K.E.R. Anomaly: G.A.M.M.A.'
@@ -84,6 +107,7 @@ class Pack(GamePack):
     extra_app_names = ('ModOrganizer.exe',)
     DEFAULT_SETTINGS = {
         'user_mod_patterns': [r'^\[NoDelete\]'],    # regexes for mods YOU added (vs GAMMA's own list)
+        'accepted_mods': [],                         # names of mods you switched on, or let lose files, on purpose
         'keep_sessions': 60,
         'keep_save_backups': 6,
         'archive_interval_s': 5,
@@ -219,15 +243,17 @@ class Pack(GamePack):
             self._an.resolver = pf.resolver
         st = self.ctx.load_state()
         st['hidden_files'] = getattr(pf, '_hidden_now', st.get('hidden_files', []))
+        st['mod_versions'] = pf._mod_versions or st.get('mod_versions', {})
         self.ctx.save_state(st)
         return pf.summary()
 
     def keybind_clashes(self):
-        from .checks import mcm_binds, engine_binds, find_clashes
+        from .checks import mcm_binds, engine_binds, find_clashes, drop_leftover_binds
         from .mo2 import VFS
-        vfs = self.vfs or VFS(self.g, include_disabled=False, base=False)
+        vfs = self.vfs or VFS(self.g, base=False)
         axr = vfs.file_path('gamedata\\configs\\axr_options.ltx')
         binds = mcm_binds(read_text(axr)) if axr and os.path.isfile(axr) else []
+        drop_leftover_binds(binds, vfs)
         cl = find_clashes(binds, engine_binds(self.g.user_ltx), self.ctx.settings.get('mode') == 'dev')
         out = ['%s  %s' % ({'warn': 'CLASH', 'info': 'shared', 'dev': 'engine'}.get(l, l), t) for l, t in cl]
         if not binds:
@@ -235,16 +261,31 @@ class Pack(GamePack):
         return out
 
     def online_check(self):
-        import urllib.request
         st = self.ctx.load_state()
         ver = st.get('last_engine_version')
-        req = urllib.request.Request('https://api.github.com/repos/themrdemonized/xray-monolith/releases/latest',
-                                     headers={'User-Agent': 'loveless-mod-console', 'Accept': 'application/vnd.github+json'})
-        with urllib.request.urlopen(req, timeout=8) as r:
-            tag = json.loads(r.read().decode('utf-8')).get('tag_name', '')
-        out = ['Modded Exes (engine) latest release: %s; your last session ran %s' % (tag or '?', ver or 'unknown')]
+        out = self.gamma_updates()
+        try:
+            tag = _github('themrdemonized/xray-monolith/releases/latest').get('tag_name', '')
+        except Exception as e:
+            return out + ['Modded Exes (engine): could not check (%s)' % e]
+        out += ['Modded Exes (engine) latest release: %s; your last session ran %s' % (tag or '?', ver or 'unknown')]
         out.append('GAMMA ships its own engine build and its launcher may put it back; only update it if a GAMMA guide says so.')
         return out
+
+    def gamma_updates(self):
+        """What GAMMA has released since the version the launcher installed here. Sends only that version's public id."""
+        ref = os.path.join(self.g.installer_dir, 'resources', 'Stalker_GAMMA', '.git', 'refs', 'heads', 'main')
+        try:
+            sha = read_text(ref).strip()
+        except OSError:
+            sha = ''
+        if not re.match(r'^[0-9a-f]{40}$', sha):
+            return ['GAMMA: the installed version is not known (no launcher copy of the GAMMA files found)']
+        try:
+            d = _github('Grokitach/Stalker_GAMMA/compare/%s...main' % sha)
+        except Exception as e:
+            return ['GAMMA: could not check (%s)' % e]
+        return gamma_update_lines(sha, d)
 
     def mods_loaded(self, analyzer):
         if self.vfs is not None:

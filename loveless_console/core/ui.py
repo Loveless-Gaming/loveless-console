@@ -617,7 +617,7 @@ class ConsoleUI:
 
     def do_dumps(self):
         self.head('Crash dumps')
-        ps = dumps.find_dumps(self.pack.dump_dirs(), self.pack.dump_filter)
+        ps = dumps.find_dumps(self.pack.all_dump_dirs(), self.pack.dump_filter)
         lines, fam, _ = dumps.listing(ps[-20:], self.pack.dump_families, self.pack.dump_notes, self.pack.dump_readers,
                                       dev=self.dev)
         for l in lines:
@@ -625,7 +625,7 @@ class ConsoleUI:
         if fam:
             self.out(self.c('bold', '  by kind: ') + ', '.join('%s x%d' % kv for kv in sorted(fam.items(), key=lambda kv: -kv[1])))
         if not ps:
-            self.out('  none found in: ' + '; '.join(d for d in self.pack.dump_dirs() if d))
+            self.out('  none found in: ' + '; '.join(d for d in self.pack.all_dump_dirs() if d))
             if IS_WIN:
                 self.wrap(self.pack.no_dump_hint(), 2, 'dim')
 
@@ -715,6 +715,8 @@ class ConsoleUI:
     def do_backup_saves(self):
         done = self.mon.saves.backup_all(include_auto=True)
         self.out(self.c('grn', '  %d save(s) copied to %s' % (len(done), self.mon.ctx.save_backup_dir)))
+        for f in self.mon.saves.failed:
+            self.out(self.c('red', '  ! not backed up: %s' % f))
 
     def do_vram(self):
         m = self.mon
@@ -963,8 +965,12 @@ class ConsoleUI:
             return True
         label, action = self.keys_map[ch]
         if action == 'quit':
-            if m.state == 'running' and m.proc:
-                self.out(self.c('yel', 'The game is still running; this session will not get a post-mortem. Quit anyway? (y/n)'))
+            if m.state == 'running':
+                if m.proc:
+                    self.out(self.c('yel', 'The game is still running; this session will not get a post-mortem. Quit anyway? (y/n)'))
+                else:       # e.g. the game just closed: the run stays open a few seconds in case it restarts itself
+                    self.out(self.c('yel', 'This run is not written yet (if the game just closed, its post-mortem takes a few '
+                                           'seconds). Quitting now loses it. Quit anyway? (y/n)'))
                 return (self.keys.wait() or 'n').lower() != 'y'
             return False
         if action not in self.available:

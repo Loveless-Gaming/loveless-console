@@ -55,13 +55,32 @@ def crash_dump_dir():
     return local_appdata('CrashDumps')
 
 
+LOCALDUMPS_KEY = r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+
+
+def _localdumps_value(exe, name):
+    """A Windows Error Reporting LocalDumps setting: the global one (exe None) or one program's own (LocalDumps\\<exe>)."""
+    if not IS_WIN:
+        return None
+    import winreg
+    return _reg_value(winreg.HKEY_LOCAL_MACHINE, LOCALDUMPS_KEY + ('\\' + exe if exe else ''), name)
+
+
+def wer_dump_dirs(exes=()):
+    """Folders Windows was told to write these programs' crash dumps to: the global LocalDumps DumpFolder and each
+    program's own LocalDumps\\<exe> DumpFolder (left by the 1.x consoles or another tool; it wins over the global one).
+    The default folder, crash_dump_dir(), is not included: packs list it themselves."""
+    out = []
+    for exe in [None] + [e for e in exes if e]:
+        v = _localdumps_value(exe, 'DumpFolder')
+        if v:
+            out.append(os.path.expandvars(str(v)))
+    return out
+
+
 def windows_keeps_dumps():
     """True when Windows is set to keep a dump of any program that crashes (what Enable-CrashDumps.bat turns on)."""
-    if not IS_WIN:
-        return False
-    import winreg
-    key = r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
-    return any(_reg_value(winreg.HKEY_LOCAL_MACHINE, key, v) is not None for v in ('DumpFolder', 'DumpType', 'DumpCount'))
+    return any(_localdumps_value(None, v) is not None for v in ('DumpFolder', 'DumpType', 'DumpCount'))
 
 
 # ------------------------------------------------------------------ Steam

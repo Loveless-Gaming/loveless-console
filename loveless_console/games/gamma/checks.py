@@ -151,6 +151,17 @@ class VfsResolver(Resolver):
 
 
 # ---------------------------------------------------------------------------------------------
+# (mod, [(mod its readme says to leave out, why)], [(MCM option, value that clashes, why)]). Source: Alife Plus readme, "Compatibility".
+KNOWN_PAIRS = [
+    (r'^(?!.*\bpatch\b).*\balife ?plus\b',
+     [(r'clash routing', 'sends squads to scripted fights and overwrites the targets Alife Plus sets'),
+      (r'safespawn', 'switches NPCs online and offline, which Alife Plus also does'),
+      (r'npc loot claim|npc stop looting', 'blocks the looting Alife Plus manages')],
+     [('idiots/options/noNpcLooting', 'true', 'stops NPCs from looting, so Alife Plus has nothing to trade (Useful Idiots; switch it off)'),
+      ('gameplay/general/npc_loot_distance', r'(?!0\b)\d+', 'set it to 0, Alife Plus has its own looting range (Options, Gameplay, General)')]),
+]
+
+
 class Preflight:
     def __init__(self, ctx, progress=None, dev=False, with_ltx=True):
         self.ctx = ctx
@@ -164,6 +175,8 @@ class Preflight:
         self.expected = {'models': {}, 'scripts': set()}
         self.stats = {}
         self.timings = {}
+        self._defaults = None
+        self._mod_versions = {}
 
     def add(self, f):
         self.findings.append(f)
@@ -179,7 +192,7 @@ class Preflight:
         if self.with_ltx:
             self._step('configs', self._load_ltx)
         self.resolver = VfsResolver(self.vfs, self.ltx)
-        for name, fn in [('modlist', self.check_modlist), ('launcher', self.check_launcher),
+        for name, fn in [('modlist', self.check_modlist), ('update', self.check_after_update), ('pairs', self.check_pairs), ('launcher', self.check_launcher),
                          ('models', self.check_models), ('ltx', self.check_ltx), ('functors', self.check_functors),
                          ('shaders', self.check_shaders), ('overrides', self.check_overrides),
                          ('hidden', self.check_hidden), ('keys', self.check_keys), ('user_ltx', self.check_user_ltx),
@@ -222,7 +235,126 @@ class Preflight:
         w = self.vfs.winner(rel)
         return '<base game>' if w == '<base>' else w
 
+    # ---------------------------------------------------------------- whose problem is it
+    def _gamma_defaults(self):
+        """GAMMA's own mod list as the launcher installed it: ({name: enabled}), or {} when it can't be read."""
+        if self._defaults is None:
+            self._defaults = {}
+            p = os.path.join(self.ctx.installer_dir, 'G.A.M.M.A', 'modpack_data', 'modlist.txt')
+            if os.path.isfile(p):
+                for line in read_text(p).splitlines():
+                    line = line.strip()
+                    if line[:1] in ('+', '-'):
+                        self._defaults[line[1:].strip().lower()] = line[0] == '+'
+        return self._defaults
+
+    def yours(self, mod):
+        """True when `mod` is loaded because of you: your own mod, or a GAMMA mod that GAMMA ships switched off.
+        Without GAMMA's list to compare with, everything counts as yours (nothing gets played down)."""
+        d = self._gamma_defaults()
+        if not d:
+            return True
+        m = self.vfs.by_name.get(mod) if mod else None
+        return bool(m) and (m.user or not d.get(m.name.strip().lower(), False))
+
+    def section_yours(self, s, *keys):
+        """True when your mod defines section `s`, or sets one of `keys` in it. A GAMMA mod that sets a bad value in a section
+        that only exists because of your mod counts as yours too: a stock install does not have that problem."""
+        srcs = [s.src] + [s.keys[k][1] for k in keys if k in s.keys]
+        return any(self.yours(self.mod_of(x)) for x in srcs if x)
+
+    def switched_off(self, mods):
+        """The GAMMA mods in `mods` that GAMMA ships on and you have off."""
+        d = self._gamma_defaults()
+        return [n for n in mods if n in self.vfs.by_name and not self.vfs.by_name[n].enabled and d.get(n.strip().lower())]
+
+    def _add_split(self, id, level, cat, title, detail, fix, pairs, limit=80, **kw):
+        """pairs: [(line, is_yours)]. Yours come first. When all of it is in GAMMA itself, the finding drops one level:
+        every GAMMA player has it, and nothing on this PC caused it."""
+        own = [t for t, y in pairs if y]
+        rest = [t for t, y in pairs if not y]
+        if rest:
+            title += ' (all in GAMMA itself)' if not own else ' (%d from your mods, %d in GAMMA itself)' % (len(own), len(rest))
+        if not own:
+            level = {'error': 'warn', 'warn': 'info'}.get(level, level)
+            fix = 'Every GAMMA install of this version has it, so there is nothing to repair here.'
+        self.add(F(id, level, cat, title, detail, fix, (own + rest)[:limit], **kw))
+
+    def _script_version(self, m):
+        """The version a mod's own scripts state (version = "1.8.9"), or None."""
+        for rl, (rel, size, mt) in sorted((m.files or {}).items()):
+            if not rl.startswith('gamedata\\scripts\\') or not rl.endswith('.script') or size > 200000:
+                continue
+            try:
+                hit = re.search(r'(?mi)^\s*(?:local\s+)?_?version\s*=\s*["\'](\d+(?:\.\d+)+)["\']',
+                                read_text(os.path.join(m.path, rel.replace('\\', os.sep)))[:4000])
+            except OSError:
+                continue
+            if hit:
+                return hit.group(1)
+        return None
+
     # ---------------------------------------------------------------- checks
+    def check_after_update(self):
+        """The two things a GAMMA launcher run undoes without saying so."""
+        v, d = self.vfs, self._gamma_defaults()
+        listed = {m.name.strip().lower() for m in v.mods}
+        pats = [re.compile(p, re.I) for p in self.ctx.settings.get('user_mod_patterns', [])]
+        try:
+            gone = sorted(e.name for e in os.scandir(self.ctx.mods_dir)
+                          if e.is_dir() and e.name.strip().lower() not in listed and any(p.search(e.name) for p in pats))
+        except OSError:
+            gone = []
+        if gone:
+            self.add(F('mo2.dropped', 'error', 'mods', '%d of your mods are installed but not in the mod list' % len(gone),
+                       'Their folders are in GAMMA\\mods, but modlist.txt does not name them, so none of them load. The GAMMA launcher '
+                       'writes its own list on an update and leaves out every mod it does not know.',
+                       'Before loading a save, put your list back: MO2 keeps backups next to modlist.txt (the arrow button above the mod '
+                       'list restores one). Starting MO2 first adds these mods back switched off and in the wrong place.', gone))
+        if not d:
+            return
+        st = self.ctx.load_state()
+        seen, back = dict(st.get('mod_versions', {})), []
+        for m in v.enabled_mods():
+            if m.user or m.missing or d.get(m.name.strip().lower(), True):
+                continue                                   # only mods the launcher installs but ships switched off
+            now = self._script_version(m)
+            if not now:
+                continue
+            best = seen.get(m.name)
+            if best and _ver_tuple(now) < _ver_tuple(best):
+                back.append('%s: %s now, %s before' % (m.name, now, best))
+            else:
+                seen[m.name] = now
+        self._mod_versions = seen
+        if back:
+            self.add(F('mo2.version_back', 'error', 'mods', '%d mod(s) went back to an older version' % len(back),
+                       'The GAMMA launcher installs its own fixed version of these over yours. A save made with the newer version '
+                       'can crash when it is loaded.',
+                       'Install the newer version again before loading a save. If you went back on purpose, delete "mod_versions" '
+                       'from state.json in the console\'s data folder.', back))
+
+    def check_pairs(self):
+        """Mods whose own readme says not to run them together, and settings that readme asks for."""
+        on = [m.name for m in self.vfs.enabled_mods() if not m.missing]
+        accepted = {n.strip().lower() for n in self.ctx.settings.get('accepted_mods', [])}
+        axr = self.vfs.file_path('gamedata\\configs\\axr_options.ltx')
+        mcm = read_text(axr) if axr and os.path.isfile(axr) else ''
+        for owner, others, options in KNOWN_PAIRS:
+            who = next((n for n in on if re.search(owner, n, re.I)), None)
+            if not who:
+                continue
+            items = ['%s: %s' % (n, why) for pat, why in others for n in on
+                     if re.search(pat, n, re.I) and n.strip().lower() not in accepted]
+            items += ['MCM setting %s: %s' % (key, why) for key, bad, why in options
+                      if re.search(r'(?mi)^\s*%s\s*=\s*%s\s*$' % (re.escape(key), bad), mcm)]
+            if items:
+                self.add(F('mods.pairs', 'warn', 'mods', '%d thing(s) the readme of "%s" says not to combine with it' % (len(items), who),
+                           'Both do the same job, so each undoes what the other sets. This comes from the mod\'s readme; it is not an error in your log.',
+                           'Choose one side. Make a copy of your saves first, then change one thing at a time in MO2. To keep a pair without '
+                           'this warning, add the other mod\'s name to "accepted_mods" in the console\'s settings.json.',
+                           items, status='from the readme; in-game effect unverified'))
+
     def check_modlist(self):
         v = self.vfs
         missing = [m.name for m in v.mods if m.enabled and m.missing and not m.is_separator]
@@ -233,19 +365,15 @@ class Preflight:
         # mods enabled under a "do not activate" / disabled separator
         # GAMMA's own default list enables some mods that sit under these separators (e.g. 335- Auto-Stacking Items);
         # those are not a problem, so skip anything the launcher's default modlist has ticked.
-        gamma_default_on = set()
-        dpath = os.path.join(self.ctx.installer_dir, 'G.A.M.M.A', 'modpack_data', 'modlist.txt')
-        if os.path.isfile(dpath):
-            for line in read_text(dpath).splitlines():
-                line = line.strip()
-                if line.startswith('+'):
-                    gamma_default_on.add(line[1:].strip().lower())
+        gamma_default_on = {n for n, on in self._gamma_defaults().items() if on}
+        accepted = {n.strip().lower() for n in self.ctx.settings.get('accepted_mods', [])}
         bad = [m.name for m in v.mods if m.enabled and not m.is_separator and re.search(r'do not activate|disabled', m.separator, re.I)
-               and not m.user and m.name.lower() not in gamma_default_on]
+               and not m.user and m.name.lower() not in gamma_default_on and m.name.lower() not in accepted]
         if bad:
             self.add(F('mo2.do_not_activate', 'warn', 'mods', '%d mod(s) enabled under a "Disabled / DO NOT ACTIVATE" separator' % len(bad),
                        'GAMMA ships these off on purpose (incompatible, replaced or broken).',
-                       'Untick them unless you enabled one deliberately and know why.', bad))
+                       'Untick them unless you enabled one deliberately and know why. To keep one without this warning, add its name to '
+                       '"accepted_mods" in the console\'s settings.json.', bad))
         mcm = [m.name for m in v.mods if m.enabled and re.search(r'MCM values - Rename', m.name, re.I)]
         if mcm:
             self.add(F('mo2.mcm_not_renamed', 'warn', 'settings', 'MCM settings are in a folder GAMMA can overwrite',
@@ -317,7 +445,7 @@ class Preflight:
             if hud and hud[0].strip() and re.match(r'^[\w\-.]+$', hud[0].strip()):
                 h = hud[0].strip().lower()
                 if h not in self.ltx.sections:
-                    hud_missing.append('[%s] hud = %s (from %s)' % (s.name, h, self.mod_of(s.src) or s.src))
+                    hud_missing.append(('[%s] hud = %s (from %s)' % (s.name, h, self.mod_of(s.src) or s.src), self.section_yours(s, 'hud')))
                 else:
                     iv = self.ltx.get(h, 'item_visual')
                     if iv and iv[0].strip():
@@ -328,7 +456,7 @@ class Preflight:
                             missing.setdefault(rel, []).append(self.ltx.sections[h])
         self.stats['visuals_checked'] = checked
         if missing:
-            items, crit = [], 0
+            items, crit = [], False
             for rel, secs in sorted(missing.items()):
                 key = rel[len('gamedata\\meshes\\'):-4]
                 where = self.resolver.find_anywhere(rel)
@@ -339,29 +467,33 @@ class Preflight:
                 line = '%s  <- [%s] set by %s' % (rel[9:], names, ', '.join(srcmods[:2]))
                 if dis:
                     line += '  | file exists in DISABLED: %s' % ', '.join(dis[:2])
-                items.append(line)
+                off = self.switched_off(dis)
+                own = bool(off) or any(self.section_yours(x, 'visual', 'item_visual') for x in secs)
+                if off:
+                    line += ' (GAMMA ships it switched on)'
+                items.append((line, own))
                 if any(x.name.startswith(('wpn_', 'mag_', 'ammo_', 'af_', 'itm_', 'outfit', 'helm')) for x in secs):
-                    crit += 1
-            self.add(F('assets.missing_models', 'error' if crit else 'warn', 'assets',
+                    crit = True
+            self._add_split('assets.missing_models', 'error' if crit else 'warn', 'assets',
                        '%d model file(s) referenced by configs are missing' % len(missing),
                        'Spawning, dropping or seeing an item whose model is missing crashes the game with "Can\'t find model file". '
                        'Sections that exist but are never spawned are harmless, so not every entry will crash.',
                        'For files that exist in a disabled mod: copy only those files into a small [NoDelete] mod. Otherwise point the '
-                       'section\'s visual at an existing model with a DLTX patch (![section] / visual = ...).', items,
-                       status='confirmed (missing); crash only if spawned'))
+                       'section\'s visual at an existing model with a DLTX patch (![section] / visual = ...).', items, limit=400,
+                       status='confirmed (missing); crash only if spawned')
         if hud_missing:
-            self.add(F('ltx.missing_hud', 'error', 'config', '%d item(s) point at a hud section that does not exist' % len(hud_missing),
-                       'Equipping such a weapon crashes or shows nothing.', 'Usually a weapon pack disabled while its patch is enabled.', hud_missing[:80]))
+            self._add_split('ltx.missing_hud', 'error', 'config', '%d item(s) point at a hud section that does not exist' % len(hud_missing),
+                       'Equipping such a weapon crashes or shows nothing.', 'Usually a weapon pack disabled while its patch is enabled.', hud_missing)
 
     def check_ltx(self):
         if not self.ltx:
             return
         mp = self.ltx.missing_parents()
         if mp:
-            items = ['[%s] : %s  (from %s)' % (s.name, p, self.mod_of(s.src) or s.src) for s, p in mp[:150]]
-            self.add(F('ltx.missing_parent', 'warn', 'config', '%d section(s) inherit from a section that does not exist' % len(mp),
+            items = [('[%s] : %s  (from %s)' % (s.name, p, self.mod_of(s.src) or s.src), self.section_yours(s)) for s, p in mp]
+            self._add_split('ltx.missing_parent', 'warn', 'config', '%d section(s) inherit from a section that does not exist' % len(mp),
                        'Each one loses every value it expected from its parent (the engine logs a DLTX warning).',
-                       'Usually a patch for a mod you do not have. Harmless if the item is never used.', items))
+                       'Usually a patch for a mod you do not have. Harmless if the item is never used.', items, limit=150)
         inc = [i for i in self.ltx.issues if i['kind'] == 'missing_include']
         if inc:
             self.add(F('ltx.missing_include', 'warn', 'config', '%d #include line(s) point at missing files' % len(inc), '',
@@ -393,14 +525,15 @@ class Preflight:
                 if (k.endswith('_functor') or k in ('script_binding',)) and v:
                     m = re.match(r'^([\w]+)\.[\w.]+$', v.strip())
                     if m and not self.vfs.exists('gamedata\\scripts\\%s.script' % m.group(1).lower()):
-                        bad.setdefault(m.group(1), []).append('[%s] %s (%s)' % (s.name, k, self.mod_of(src) or src))
+                        bad.setdefault(m.group(1), []).append(('[%s] %s (%s)' % (s.name, k, self.mod_of(src) or src), self.section_yours(s, k)))
         if bad:
-            items = ['%s.script missing: %s%s' % (scr, ', '.join(v[:3]), ' +%d' % (len(v) - 3) if len(v) > 3 else '') for scr, v in sorted(bad.items())]
+            items = [('%s.script missing: %s%s' % (scr, ', '.join(t for t, _ in v[:3]), ' +%d' % (len(v) - 3) if len(v) > 3 else ''),
+                      any(y for _, y in v)) for scr, v in sorted(bad.items())]
             for scr in bad:
                 self.expected['scripts'].add(scr)
-            self.add(F('ltx.functor_script', 'warn', 'config', '%d script(s) named by item configs do not exist' % len(bad),
+            self._add_split('ltx.functor_script', 'warn', 'config', '%d script(s) named by item configs do not exist' % len(bad),
                        'Using those items (eat, use, open) calls a script that is not there: a Lua error, sometimes a crash.',
-                       'Usually an addon whose script part is disabled.', items))
+                       'Usually an addon whose script part is disabled.', items)
 
     def check_shaders(self):
         v = self.vfs
@@ -419,18 +552,19 @@ class Preflight:
                 cand = os.path.normpath(d + '\\' + inc).replace('/', '\\') if '\\' in inc else d + '\\' + inc
                 cand = cand.replace('\\\\', '\\')
                 if not v.exists(cand) and not v.exists(d.rsplit('\\', 1)[0] + '\\' + inc):
-                    broken.append('%s includes "%s" - not found (file from %s)' % (rl[9:], m.group(1), v.winner(rl)))
+                    broken.append(('%s includes "%s" - not found (file from %s)' % (rl[9:], m.group(1), v.winner(rl)), self.yours(v.winner(rl))))
         self.stats['shader_files_checked'] = found
         if broken:
-            self.add(F('shaders.missing_include', 'error', 'render', '%d shader file(s) include something that does not exist' % len(broken),
+            self._add_split('shaders.missing_include', 'error', 'render', '%d shader file(s) include something that does not exist' % len(broken),
                        'The game fails to compile that shader at start-up and closes (the Oct 20 "ssr.h" crash was this).',
                        'Two shader packs mixed. Hide the stale file in MO2 (right-click the mod > Information > Filetree > Hide) '
-                       'rather than disabling the mod, then delete appdata\\shaders_cache\\r4 only.', broken[:60]))
+                       'rather than disabling the mod, then delete appdata\\shaders_cache\\r4 only.', broken, limit=60)
 
     def check_overrides(self):
         """Your own mods ([NoDelete] ...) that override a file which a mod below has updated since."""
         v = self.vfs
-        stale, overlaps, detail = [], {}, {}
+        stale, overlaps, detail, chosen = [], {}, {}, []
+        accepted = {n.strip().lower() for n in self.ctx.settings.get('accepted_mods', [])}
         user = [m for m in v.enabled_mods() if m.user and m.files]
         for m in user:
             for rl, (rel, size, mt) in m.files.items():
@@ -445,7 +579,9 @@ class Preflight:
                     detail.setdefault(m.name, []).append([rel, prov[0] if i != 0 else None,
                                                           [p for p in prov[i + 1:]] + (['<base>'] if rl in v.base else [])])
                 if i != 0 and rl.endswith(('.script', '.ltx', '.xml')):
-                    stale.append('%s: your %s is itself overridden by %s (it does nothing)' % (rel, m.name, prov[0]))
+                    top = v.by_name.get(prov[0])          # yours over yours is an order you chose
+                    (chosen if (top and top.user) or m.name.strip().lower() in accepted else stale).append(
+                        '%s: your %s is itself overridden by %s (it does nothing)' % (rel, m.name, prov[0]))
                 below = [p for p in prov[i + 1:] if not p.startswith('<')]
                 if not below:
                     continue
@@ -463,6 +599,9 @@ class Preflight:
                        'silently drops that update; if another mod wins over yours, your fix is not active.',
                        'Compare the two files (the console shows both paths with --dev), re-apply your change to the new version.',
                        stale[:60], status='inferred from file dates'))
+        if chosen and self.dev:
+            self.add(F('mo2.chosen_order', 'info', 'mods', '%d file(s) of your mods lose on purpose' % len(chosen),
+                       'Another of your own mods wins, or you accepted it in settings.json.', '', chosen[:60]))
         self.stats['user_overrides'] = {k: len(v) for k, v in overlaps.items()}
         # Every file of your mods that another mod or the base game also ships:
         # [path, mod that beats yours (None = yours wins), [copies yours replaces, highest first]]
@@ -509,6 +648,7 @@ class Preflight:
         binds = []
         if axr and os.path.isfile(axr):
             binds = mcm_binds(read_text(axr))
+            drop_leftover_binds(binds, self.vfs)
             self.stats['mcm_file'] = axr
         eng = engine_binds(self.ctx.user_ltx)
         cl = find_clashes(binds, eng, self.dev)
@@ -752,9 +892,56 @@ def mcm_binds(text):
                     'modifier', 'modk')
         press = first('second_key' + sfx, stem + '_second_key' if stem else None, stem + '_mode' if stem else None,
                       'second_key' if (plain or sfx) else None, 'mode' if plain else None)
-        en = vals.get(d + '/enable', vals.get(d + '/enabled', 'true')).lower() not in ('false', '0')
+        # the switches that turn this bind off: its folder's enable(d), an "enable all keybinds" box, or one of its own
+        # (enable_manual_tilt for manual_tilt_key_bind, flag_record_on_keypress for bind_record)
+        own = sfx.strip('_') or stem
+        gates = ['enable_keybinds', 'enable_keybind', 'keybinds_enabled']
+        if own:
+            gates += ['enable_' + own, own + '_enabled', 'flag_%s_on_keypress' % own]
+        off = ('false', '0')
+        en = vals.get(d + '/enable', vals.get(d + '/enabled', 'true')).lower() not in off \
+            and not any(vals.get(d + '/' + g, '').lower() in off for g in gates)
         out.append({'path': k, 'dik': dik, 'mod': mod if mod in MODS else 0, 'press': press if press in PRESS else 0, 'enabled': en})
     return out
+
+
+def drop_leftover_binds(binds, vfs):
+    """MCM keeps the keys of mods you switched off. Mark a menu's binds as off when only a disabled mod has that menu."""
+    owners = {b['path'].split('/')[0] for b in find_shared(binds)}
+    if not owners:
+        return
+    rx = re.compile(r'\bid\s*=\s*["\'](%s)["\']' % '|'.join(re.escape(o) for o in sorted(owners)))
+    live, off = set(), set()
+    for rl in vfs.list_dir('gamedata\\scripts', '.script'):
+        try:
+            txt = vfs.read(rl)
+        except Exception:
+            continue
+        if 'on_mcm_load' in txt:
+            live.update(rx.findall(txt))
+    for rl, mods in vfs.disabled_files.items():
+        if not (rl.startswith('gamedata\\scripts\\') and rl.endswith('.script')):
+            continue
+        for name in mods:
+            m = vfs.by_name[name]
+            try:
+                txt = read_text(os.path.join(m.path, m.files[rl][0].replace('\\', os.sep)))
+            except OSError:
+                continue
+            if 'on_mcm_load' in txt:
+                off.update(rx.findall(txt))
+    for b in binds:
+        if b['path'].split('/')[0] in off - live:
+            b['enabled'] = False
+
+
+def find_shared(binds):
+    """Enabled binds whose key and modifier another MCM menu uses too."""
+    groups = {}
+    for b in binds:
+        if b['enabled']:
+            groups.setdefault((b['dik'], b['mod']), []).append(b)
+    return [b for g in groups.values() if len({x['path'].split('/')[0] for x in g}) > 1 for b in g]
 
 
 def _label(b, press=None):

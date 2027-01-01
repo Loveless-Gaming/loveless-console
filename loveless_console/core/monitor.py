@@ -133,8 +133,65 @@ class Monitor:
         return True
 
     # ------------------------------------------------------------------ attaching
+    UNFINISHED_QUIET_S = 900    # a session folder written to this recently may belong to a console still open
+
+    def record_unfinished_sessions(self):
+        """At console start: session folders with logs but no post-mortem (the console was closed, or the PC restarted,
+        before the run was written) get one "unknown" history row each. Only folders newer than the last row are taken,
+        in time order, so old ones never show up as the newest runs and a second start adds nothing. -> rows added."""
+        if self.o.get('no_archive'):
+            return 0
+        d = self.ctx.sessions_dir
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            return 0
+        runs = self.history.runs()
+        last = max((r.get('start') or '' for r in runs), default='')
+        have = {os.path.normcase(os.path.normpath(r['session_dir'])) for r in runs if r.get('session_dir')}
+        mine = os.path.normcase(os.path.normpath(self.session.dir)) if self.session else None
+        added = 0
+        for name in names:
+            m = re.match(r'(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})', name)
+            path = os.path.join(d, name)
+            key = os.path.normcase(os.path.normpath(path))
+            if not m or key in have or key == mine or not os.path.isdir(path) \
+                    or os.path.exists(os.path.join(path, 'postmortem.json')):
+                continue
+            start = '%s %s:%s:%s' % m.groups()
+            if start <= last:
+                continue
+            times = []
+            for r, _, fs in os.walk(path):
+                for f in fs:
+                    try:
+                        times.append(os.path.getmtime(os.path.join(r, f)))
+                    except OSError:
+                        pass
+            if not times or time.time() - max(times) < self.UNFINISHED_QUIET_S:
+                continue
+            try:
+                t0 = time.mktime(time.strptime(start, '%Y-%m-%d %H:%M:%S'))
+            except ValueError:
+                continue
+            self.history.add({'start': start, 'ended': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(max(times))),
+                              'reason': 'not written when it ended', 'verdict': 'unknown',
+                              'cause': 'The console was closed (or the PC restarted) before this run was written. '
+                                       'Its logs are in the session folder.',
+                              'duration': max(0.0, max(times) - t0), 'phase': None, 'phase_label': None, 'phases': [],
+                              'errors': 0, 'new': 0, 'dumps': [], 'top_mods': [], 'session_dir': path, 'unfinished': True})
+            added += 1
+        if added:
+            self.emit('info', '%d earlier run(s) were never written (the console was closed first): '
+                              'kept in the history as "unknown"' % added)
+        return added
+
     def attach_existing(self):
         """At console start: is the game running (read its logs live) or is this an old session (summarise it)?"""
+        try:
+            self.record_unfinished_sessions()
+        except Exception as e:
+            self.emit('error', 'earlier unfinished runs not checked: %s' % e)
         self.poll_process()
         self.tail.scan(force=True)
         if not self.tail.files:
@@ -221,6 +278,8 @@ class Monitor:
                 n = len(self.saves.backup_all())
                 if n:
                     self.emit('info', '%d save(s) copied at launch' % n)
+                for f in self.saves.failed:
+                    self.emit('error', 'save not backed up at launch: %s' % f)
             except Exception as e:
                 self.emit('error', 'save backup at launch failed: %s' % e)
         self.emit('launch', self.tail.paths())
@@ -535,7 +594,7 @@ class Monitor:
     # ------------------------------------------------------------------ post-mortem
     def new_dumps(self, since):
         out = []
-        for p in dumps.find_dumps(self.pack.dump_dirs(), self.pack.dump_filter):
+        for p in dumps.find_dumps(self.pack.all_dump_dirs(), self.pack.dump_filter):
             key = os.path.basename(p)
             if key in self.dumps_seen:
                 continue
@@ -548,9 +607,58 @@ class Monitor:
         return out
 
     def finish_session(self, reason=''):
-        """Verdict, dumps, Windows events, archive, history, known-good. Safe to call more than once."""
+        """Verdict, dumps, Windows events, archive, history, known-good. Safe to call more than once.
+        Whatever step fails, the run still gets its one history row and the monitor goes back to waiting: before 2.1 an
+        error here left the run "running" with no row, retried and lost every tick."""
         if self.postmortem is not None:
             return self.postmortem
+        self._row_written = False
+        try:
+            return self._finish_session(reason)
+        except Exception as e:
+            return self._finish_failed(reason, e)
+
+    def _finish_failed(self, reason, e):
+        err = '%s: %s' % (type(e).__name__, e)
+        self.emit('error', 'the post-mortem failed (%s); the run is kept in the history' % err)
+        pm = self.postmortem
+        if pm is None:
+            start = self.session.started if self.session else self.started
+            an = self.an
+            run = {'start': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(start)),
+                   'ended': time.strftime('%Y-%m-%d %H:%M:%S'), 'reason': reason, 'verdict': 'unknown',
+                   'cause': 'The console could not finish reading this run (%s). Its logs are in the session folder.' % err,
+                   'duration': time.time() - start, 'phase': getattr(an, 'phase', None), 'phase_label': None, 'phases': [],
+                   'errors': 0, 'new': 0, 'dumps': [], 'top_mods': [],
+                   'exit': sysinfo.describe_exit(self.exit_code) if self.exit_code is not None else None,
+                   'exit_code': (self.exit_code & 0xFFFFFFFF) if self.exit_code is not None else None,
+                   'session_dir': self.session.dir if self.session else None}
+            pm = {'run': run, 'analysis': {'timeline': [], 'sections': [], 'groups': [], 'fatal': None}, 'dumps': [],
+                  'events': [], 'saves': self.session_saves, 'preflight': self.pf,
+                  'reading': ['Not read: the post-mortem failed (%s).' % err]}
+            self.postmortem = pm
+        pm['run']['postmortem_error'] = err
+        if not self._row_written:
+            try:
+                self.history.add(pm['run'])
+                self._row_written = True
+            except Exception as e2:
+                self.emit('error', 'the run could not be written to the history: %s' % e2)
+        if self.session:
+            try:
+                self.session.write_json('postmortem.json', pm)
+            except Exception:
+                pass
+        try:
+            self._end_run()
+        except Exception as e2:
+            self.state = 'waiting'
+            self.run_pid = None
+            self.emit('error', 'reset after the run failed: %s' % e2)
+        self.emit('postmortem', pm)
+        return pm
+
+    def _finish_session(self, reason):
         an = self.an
         self._feed_emit(None, None, an.finish)
         if IS_WIN:
@@ -616,7 +724,10 @@ class Monitor:
                 se.write_text('report.html', render_session(self.pack.name, pm, self.history.runs()))
             except Exception as e:
                 self.emit('error', 'report failed: %s' % e)
-            archive.rotate(self.ctx.sessions_dir, self.ctx.settings.get('keep_sessions', 40))
+            try:
+                archive.rotate(self.ctx.sessions_dir, self.ctx.settings.get('keep_sessions', 40))
+            except Exception as e:                  # a folder in use must not cost the run its history row
+                self.emit('error', 'old session folders not cleaned up: %s' % e)
         # state
         st = self.ctx.load_state()
         known = st.get('known', {})
@@ -642,10 +753,17 @@ class Monitor:
             self.baseline.bless(fp, reason='auto: good run %s' % run['start'])
             run['blessed'] = True
         self.history.add(run)
+        self._row_written = True
         if vstats.get('samples') and 'ingame' in (run.get('phases') or []):     # menu-only runs say nothing of a mod list
             self.ledger.add({'when': run['start'], 'label': st.get('ledger_label'), 'proc_peak': vstats.get('proc_peak'),
                              'total_peak': vstats.get('total_peak'), 'mods_loaded': self.pack.mods_loaded(an), 'verdict': verdict,
                              'card_gb': self.card_gb, 'source': vstats.get('source')})
+        self._end_run()
+        self.emit('postmortem', pm)
+        return pm
+
+    def _end_run(self):
+        """Back to waiting for the next launch; the process that just ran is not taken for a new one."""
         self.state = 'waiting'
         p, t0 = self.proc, self.run_t0()
         if self.run_pid is not None:
@@ -658,8 +776,6 @@ class Monitor:
         self.run_pid = None
         self.tail = MultiTail(self.pack.logs, from_start=False)
         self.tail.scan(force=True)
-        self.emit('postmortem', pm)
-        return pm
 
     def build_run(self, an, start, dinfo, verdict, cause, reason='', vstats=None, wall_t0=None):
         """The one-line-per-session record (history, reports) and the setup fingerprint used for it.
@@ -738,7 +854,7 @@ class Monitor:
         start = (last - (an.elapsed() or 0) - 60) if last else time.time()
         dinfo, dpaths, extra_dumps = [], [], 0
         if with_dumps and last:
-            for p in dumps.find_dumps(self.pack.dump_dirs(), self.pack.dump_filter):
+            for p in dumps.find_dumps(self.pack.all_dump_dirs(), self.pack.dump_filter):
                 try:
                     t = os.path.getmtime(p)
                 except OSError:

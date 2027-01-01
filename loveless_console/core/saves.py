@@ -119,6 +119,8 @@ class SaveGuard:
         self.seen = {}
         self.last_backup = {}
         self.events = []
+        self.last_error = None
+        self.failed = []
         for s in self.sets:
             for name, g in s.scan().items():
                 self.seen[(s.name, name)] = (round(g['mtime']), g['size'])
@@ -145,9 +147,13 @@ class SaveGuard:
                 dst = None
                 if self.enabled and (not auto or self.backup_autosaves) and \
                         time.time() - self.last_backup.get(key, 0) >= s.min_interval_s:
+                    self.last_error = None
                     dst = self.backup(s, name, g)
                     if dst:
                         self.last_backup[key] = time.time()
+                    elif self.last_error:
+                        failed = 'not backed up: %s. The earlier copies were kept' % self.last_error
+                        warn = '%s; %s' % (warn, failed) if warn else failed
                 ev = {'time': time.strftime('%H:%M:%S'), 'set': s.name, 'save': name, 'backup': dst, 'auto': auto,
                       'size': g['size'], 'warning': warn}
                 self.events.append(ev)
@@ -155,19 +161,36 @@ class SaveGuard:
         return out
 
     def backup(self, s, name, g=None):
+        """Copy one save into its own dated folder. -> the folder, or None when nothing was copied (self.last_error says
+        why). The copy goes into <folder>.part and is renamed only when every file made it, and older versions are
+        rotated out only after that: a failed copy (save locked, disk full) never replaces or deletes a good backup."""
+        self.last_error = None
         g = g or s.scan().get(name)
-        if not g:
+        if not g or not g.get('files'):
             return None
         base = os.path.join(self.backup_dir, SAFE.sub('_', s.name), SAFE.sub('_', name))
         dst = os.path.join(base, time.strftime('%Y-%m-%d_%H%M%S', time.localtime(g['mtime'])))
-        if os.path.isdir(dst):
-            return dst
         root = g.get('folder') or s.folder
-        for f in g['files']:
-            rel = os.path.relpath(f, root) if g.get('folder') else os.path.basename(f)
-            copy(f, os.path.join(dst, rel))
+        rels = [os.path.relpath(f, root) if g.get('folder') else os.path.basename(f) for f in g['files']]
+        if os.path.isdir(dst) and all(os.path.isfile(os.path.join(dst, r)) for r in rels):
+            return dst
+        part = dst + '.part'
+        shutil.rmtree(part, ignore_errors=True)
+        for f, rel in zip(g['files'], rels):
+            if not copy(f, os.path.join(part, rel)):
+                shutil.rmtree(part, ignore_errors=True)
+                self.last_error = 'could not copy %s' % os.path.basename(f)
+                return None
         try:
-            vers = sorted(os.listdir(base))
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)                          # an unfinished copy left by an older version, now redone
+            os.replace(part, dst)
+        except OSError as e:
+            shutil.rmtree(part, ignore_errors=True)
+            self.last_error = 'could not finish the copy (%s)' % e
+            return None
+        try:
+            vers = sorted(v for v in os.listdir(base) if not v.endswith('.part'))
             for old in vers[:-self.keep] if len(vers) > self.keep else []:
                 shutil.rmtree(os.path.join(base, old), ignore_errors=True)
         except OSError:
@@ -175,7 +198,8 @@ class SaveGuard:
         return dst
 
     def backup_all(self, include_auto=False):
-        done = []
+        """-> the backup folders made. Saves that could not be copied are listed in self.failed as 'save: why'."""
+        done, self.failed = [], []
         for s in self.sets:
             for name, g in s.scan().items():
                 if s.is_auto(name) and not include_auto:
@@ -183,4 +207,6 @@ class SaveGuard:
                 d = self.backup(s, name, g)
                 if d:
                     done.append(d)
+                elif self.last_error:
+                    self.failed.append('%s: %s' % (name, self.last_error))
         return done
