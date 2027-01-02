@@ -19,6 +19,7 @@ class FileFollower:
         self.pos = 0
         self.partial = ''
         self.sig = None          # first bytes: a changed header means the game rewrote the file
+        self.mark = None         # the last bytes read, just before pos: changed there = rewritten (same header, larger)
         self.enc = None
         self.last_growth = time.time()
         self.resets = 0
@@ -63,8 +64,18 @@ class FileFollower:
             head = self._head()
             if head is not None and head[:len(self.sig)] != self.sig:
                 reset = True
+        if not reset and self.mark and self.pos >= len(self.mark):
+            # many games write the same first 256 bytes every run (the 2026-12-31 audit: SotF 28 of 28 logs), so a log
+            # rewritten while paused and already larger than before only shows in the bytes before where we stopped
+            try:
+                with open(self.path, 'rb') as fh:
+                    fh.seek(self.pos - len(self.mark))
+                    if fh.read(len(self.mark)) != self.mark:
+                        reset = True
+            except OSError:
+                pass
         if reset:
-            self.pos, self.partial, self.sig, self.enc = 0, '', None, None
+            self.pos, self.partial, self.sig, self.enc, self.mark = 0, '', None, None, None
             self.resets += 1
         if size == self.pos:
             return reset, []
@@ -79,6 +90,7 @@ class FileFollower:
         if self.enc == 'utf-16' and len(data) % 2:
             data = data[:-1]
         self.pos += len(data)
+        self.mark = ((self.mark or b'') + data)[-64:]
         self.last_growth = time.time()
         text = self.partial + self._decode(data)
         lines = text.split('\n')

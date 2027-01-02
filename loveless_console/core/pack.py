@@ -33,7 +33,8 @@ class GamePack:
     name = 'Game'                # full name shown to players
     short = 'Game'               # short name for window titles
     version = '2.0.0'
-    status = 'beta'              # done | beta | experimental: only "done" packs ship in releases
+    status = 'beta'              # done | beta | experimental: shown to players. Which packs ship is LEAVE_OUT_PACKS in
+                                 # work/releases/sync-console-2.0.py
     tied_to = None               # e.g. 'The Convergence mod pack' when the pack targets one mod pack
     steam_appid = None
     process_names = []           # game executables

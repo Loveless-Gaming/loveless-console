@@ -142,7 +142,8 @@ class ErAnalyzer(Analyzer):
         v = super().verdict(process_running, exit_code, dumps)
         # Elden Ring under me3 ends with BREAKPOINT 0x80000003 (or 1 after the shutdown hang) after Quit Game. A save written
         # just before the end is the game's quit save, so this reads as a quit, not a crash.
-        if v[0] == 'problems' and exit_code is not None and (exit_code & 0xFFFFFFFF) in (1, 0x80000003) and not dumps \
+        # (the core counts BREAKPOINT as a crash since the 2026-12-31 audit: the quit save is what tells a quit apart)
+        if v[0] in ('problems', 'crash') and not self.fatal and exit_code is not None and (exit_code & 0xFFFFFFFF) in (1, 0x80000003) and not dumps \
                 and self.last_save_t and time.time() - self.last_save_t < 120 \
                 and not any(g.level in ('error', 'fatal') for g in self.groups.values()):
             return 'clean', ('Closed after Quit Game (a save %d s before the end; exit %s is how this setup ends).' % (

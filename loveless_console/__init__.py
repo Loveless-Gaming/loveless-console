@@ -6,7 +6,7 @@ One shared core (loveless_console.core) and one small pack per game (loveless_co
 Read-only toward games, mod managers and Steam: everything it writes goes to its own data folder, except the two
 writes the README names (Hellgate's save editor, Kenshi's side-log rotation).
 """
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 BRAND = "Loveless Mod Console"
 ORG = "Loveless Gaming"
 SITE = "https://lovelessgaming.com/mods/"

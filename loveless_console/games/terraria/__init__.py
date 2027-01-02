@@ -181,6 +181,11 @@ class Pack(GamePack):
         mods = self.installed(info=True)
         tml = self.tml_version()
         F.append(Finding('info', 'tModLoader %s: %d mods enabled, %d installed' % (tml or '?', len(en), len(mods))))
+        unread = sorted('%s (%s)' % (n, m['info_error']) for n, m in mods.items() if m.get('info_error'))
+        if unread:
+            F.append(Finding('warn', '%d installed mod(s) have a damaged Info entry' % len(unread),
+                             'Their dependencies and display name could not be read, so they are not checked.',
+                             'Re-subscribe to them (or rebuild a local one) so tModLoader downloads a whole copy.', items=unread))
         missing = [e for e in en if e not in mods]
         if missing:
             F.append(Finding('error', '%d enabled mod(s) are not installed' % len(missing),

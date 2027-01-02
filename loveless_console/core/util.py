@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Loveless Gaming
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Small helpers shared by everything: levels, formatting, safe file IO."""
-import os, json, datetime
+import os, json, datetime, threading, time
 
 IS_WIN = os.name == 'nt'
 
@@ -73,13 +73,54 @@ def load_json(path, default=None):
         return default
 
 
+def load_json_kept(path, default=None, tries=3):
+    """For files that are read, changed and written back (history, ledger). Unlike load_json, only a missing file gives
+    the default: a file that cannot be read raises OSError (after a few tries: an antivirus or sharing lock passes), so
+    the caller never writes a near-empty list over the real one. A file that cannot be parsed (cut off by a hard reset)
+    is moved aside as <name>.broken-<time>, kept, and the default is returned."""
+    for i in range(tries):
+        try:
+            with open(path, encoding='utf-8') as fh:
+                text = fh.read()
+            break
+        except FileNotFoundError:
+            return default
+        except OSError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.2)
+    try:
+        return json.loads(text)
+    except ValueError:
+        aside = '%s.broken-%s' % (path, time.strftime('%Y%m%d-%H%M%S'))
+        os.replace(path, aside)
+        return default
+
+
 def save_json(path, data, indent=1):
-    """Atomic write: a crash or power loss mid-write never leaves half a file."""
+    """Atomic write: a crash or power loss mid-write never leaves half a file. Each write has its own temp file (two
+    threads writing state.json used to share one) and is flushed to disk before it replaces the old file."""
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    tmp = path + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as fh:
-        json.dump(data, fh, indent=indent, default=str)
-    os.replace(tmp, path)
+    tmp = '%s.%d.%d.tmp' % (path, os.getpid(), threading.get_ident())
+    try:
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            json.dump(data, fh, indent=indent, default=str)
+            fh.flush()
+            os.fsync(fh.fileno())
+        for i in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:                  # Windows: another writer is replacing the same file this instant
+                if i == 19:
+                    raise
+                time.sleep(0.01 * (i + 1))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def newest(paths):

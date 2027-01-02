@@ -18,7 +18,7 @@ from loveless_console.core.pack import GamePack, Finding, preflight_result
 from loveless_console.core.saves import SaveSet
 from loveless_console.core import paths as P
 from loveless_console.core.util import human_size, gb, read_text, IS_WIN
-from .rules import RULES, BATCH_TITLES, LEFT_OUT
+from .rules import RULES, BATCH_TITLES, LEFT_OUT, PLAN
 from .analyzer import FsAnalyzer, settings_findings
 from . import mods as modscan
 
@@ -47,13 +47,15 @@ class Pack(GamePack):
     steam_appid = APPID
     process_names = [EXE]
     extra_app_names = (LAUNCHER,)
-    keys = {'P': ('modpack plan progress (which batch you are on)', 'plan'),
-            'M': ('memory budget: estimated video memory per mod', 'budget'),
-            'T': ('the live log in its own window (every line, coloured)', 'logwindow'),
-            'D': ('CoursePlay / [DEBUG] lines in the raw log (r) on / off', 'debuglines')}
-    commands = {'plan': 'modpack plan progress (which batch you are on)',
+    # P / --plan only when a plan is set: the public build has none, and its message pointed at a .py file a built
+    # program does not ship (2026-12-31 audit)
+    keys = dict({'P': ('modpack plan progress (which batch you are on)', 'plan')} if PLAN else {},
+                M=('memory budget: estimated video memory per mod', 'budget'),
+                T=('the live log in its own window (every line, coloured)', 'logwindow'),
+                D=('CoursePlay / [DEBUG] lines in the raw log (r) on / off', 'debuglines'))
+    commands = dict({'plan': 'modpack plan progress (which batch you are on)'} if PLAN else {}, **{
                 'budget': 'estimated video memory per mod (worst case and in your current savegame)',
-                'import_ledger': 'copy the video memory ledger of FS25 Console 1.x (its fs25-console\\data folder next to this one, or "v1_data_dir" in settings.json) into this one'}
+                'import_ledger': 'copy the video memory ledger of FS25 Console 1.x (its fs25-console\\data folder next to this one, or "v1_data_dir" in settings.json) into this one'})
     DEFAULT_SETTINGS = {
         'keep_save_backups': 5,        # a savegame slot is tens of MB; five copies per slot
         'gpu_poll_s': 5,

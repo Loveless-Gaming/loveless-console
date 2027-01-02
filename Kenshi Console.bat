@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game kenshi %*
+"%~dp0Loveless Console.bat" --game kenshi %*

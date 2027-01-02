@@ -24,6 +24,9 @@ BUILDS = [
                                                                         '... Detour error code"); wait for a RED4ext update'},
 ]
 SUPPORTED = ('2.5',)            # the patch the mod list is pinned to (the NCR collection update targets 2.5)
+# patch -> (the last RED4ext seen failing on it, as of date). A newer RED4ext may support it: then it is a warning to check
+# the release notes, not an error for ever (2026-12-31 audit).
+BROKEN_WITH = {'2.51': ('1.31.1', '2026-12-08')}
 
 FRAMEWORKS = [  # (label, relative path, needed for, fix when missing)
     ('RED4ext', r'red4ext\RED4ext.dll', 'ArchiveXL, TweakXL, Codeware and every RED4ext plugin', 'Install RED4ext (Nexus 2380).'),
@@ -128,6 +131,9 @@ def scan(game, cet_dir=None):
     exe = os.path.join(game, EXE)
     if os.path.isfile(exe):
         out['exe'] = dict(pe_version(exe), mtime=os.path.getmtime(exe), path=exe)
+    r4 = os.path.join(game, 'red4ext', 'RED4ext.dll')
+    if os.path.isfile(r4):
+        out['red4ext_version'] = pe_version(r4).get('file')
     pl = os.path.join(game, 'red4ext', 'plugins')
     for n in _ls(pl):
         d = os.path.join(pl, n)
@@ -206,7 +212,14 @@ def find(game, needle, cet_dir=None, limit=400):
 
 
 # ------------------------------------------------------------------ findings
-def findings(sc, mf, newest_red4ext=None):
+def _vkey(v):
+    try:
+        return tuple(int(x) for x in str(v).split('.')[:3])
+    except ValueError:
+        return None
+
+
+def findings(sc, mf):
     """-> [(level, title, detail, fix, items, id)] from a scan and the Steam manifest."""
     F = []
     exe = sc.get('exe') or {}
@@ -222,8 +235,16 @@ def findings(sc, mf, newest_red4ext=None):
     if row and row['patch'] in SUPPORTED:
         F.append(('info', vtxt + ': the patch the mods are pinned to', row['note'], '', None, 'version'))
     elif row:
-        lvl = 'error' if row['patch'] == '2.51' else 'warn'
-        F.append((lvl, vtxt + ': not the pinned patch %s' % '/'.join(SUPPORTED), row['note'],
+        lvl, note = 'warn', row['note']
+        if row['patch'] in BROKEN_WITH:
+            bad, when = BROKEN_WITH[row['patch']]
+            have = sc.get('red4ext_version')
+            if have and _vkey(have) and _vkey(have) > _vkey(bad):
+                note = ('RED4ext %s is installed, newer than %s, which failed on this patch (known %s). Check that its '
+                        'release notes name %s before playing.' % ('.'.join(str(x) for x in _vkey(have)), bad, when, row['patch']))
+            else:
+                lvl, note = 'error', '%s (known %s; RED4ext installed: %s)' % (row['note'], when, have or 'not found')
+        F.append((lvl, vtxt + ': not the pinned patch %s' % '/'.join(SUPPORTED), note,
                   'Steam > Cyberpunk 2077 > Properties > Game Versions & Betas: pick 2_5_old, let it download, then clear r6\\cache '
                   '(keep the folder) before launching.', None, 'version'))
     elif fv:

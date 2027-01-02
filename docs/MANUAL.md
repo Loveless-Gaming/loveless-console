@@ -123,7 +123,8 @@ both on. It then merges every .mod the way the game's loader does (any record cr
 kept, `REMOVED` deletes, the base files first; the rules as documented by the MeitouClient project) and reports: one id used for two kinds of record (two mods saved as
 `test.mod`), death items and "all trade goods" entries that are missing or are buildings, mods that remove entries from
 "all trade goods" (the 2026-10-22 save crash), the log's "modified by X does not exist" edits by mod, and list entries
-pointing nowhere. On a 1,384-mod install it predicted 141 of the 142 "does not exist" lines of a real run and takes about
+pointing nowhere. On one 1,384-mod install (the one it was built on) it predicted 141 of the 142 "does not exist"
+lines of a real run and takes about
 10 seconds (`"record_checks": false` skips it). `R` shows the last merge, `P` lists the RE_Kenshi plugin DLLs of the
 enabled mods (which copy, on disk, loaded last run), and `F` now also finds any text you type. The terrain-thread crash
 on the way out (after a normal shutdown) still counts as a good run; a run where RE_Kenshi caught a crash or the load did

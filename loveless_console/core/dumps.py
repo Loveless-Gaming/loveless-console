@@ -413,14 +413,18 @@ def find_dumps(dirs, name_filter=None):
         if not d:
             continue
         try:
-            for f in os.listdir(d):
-                if name_filter and not name_filter(f):
-                    continue
-                if f.lower().endswith(('.mdmp', '.dmp')) or (name_filter and f.lower().endswith('.zip')):
-                    p = os.path.join(d, f)
-                    out.append((os.path.getmtime(p), p))
+            names = os.listdir(d)
         except OSError:
-            pass
+            continue
+        for f in names:
+            if name_filter and not name_filter(f):
+                continue
+            if f.lower().endswith(('.mdmp', '.dmp')) or (name_filter and f.lower().endswith('.zip')):
+                p = os.path.join(d, f)
+                try:
+                    out.append((os.path.getmtime(p), p))
+                except OSError:                  # one file gone or locked: the others still count
+                    pass
     return [p for _, p in sorted(out)]
 
 

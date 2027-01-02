@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """End-to-end checks of the core with the demo pack. Run: python -m pytest tests (or python tests/test_core.py)."""
 import os, re, sys, io, json, time, shutil, tempfile, zipfile, contextlib
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -144,7 +145,7 @@ def test_monitor_arms_the_time_floor_from_the_real_process_start():
     """The floor and the length clamp come from Windows' start time of the game process, whichever comes first: the
     process being found or the session starting."""
     if not util_mod.IS_WIN:
-        return
+        pytest.skip('Windows only')
     import subprocess
     from loveless_console.core import sysinfo
     root, pack = setup()
@@ -292,7 +293,7 @@ def test_compiled_program_finds_itself():
     from loveless_console.games import fs25, kenshi
     assert config.self_command() == [sys.executable, '-m', 'loveless_console']
     if not util_mod.IS_WIN:
-        return
+        pytest.skip('Windows only')
     with mock.patch.dict(vars(config), {'__compiled__': mock.Mock(containing_dir='X:\\above')}):
         me = config.self_command()
         here = os.path.dirname(me[0])
@@ -310,7 +311,7 @@ def test_compiled_program_finds_itself():
 def test_hang_dump_of_a_running_process():
     """write_minidump on a small process of our own (Windows only)."""
     if not util_mod.IS_WIN:
-        return
+        pytest.skip('Windows only')
     import subprocess
     from loveless_console.core import sysinfo
     from loveless_console.core.dumps import Dump
@@ -372,7 +373,7 @@ def test_phase_order_late_lines_and_midnight():
 
 def test_hang_dump_is_off_by_default_and_written_once_when_on():
     if not util_mod.IS_WIN:
-        return
+        pytest.skip('Windows only')
     import subprocess
     root, pack = setup()
     pr = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
@@ -562,6 +563,8 @@ if __name__ == '__main__':
             try:
                 fn()
                 print('ok  ', name)
+            except pytest.skip.Exception as e:
+                print('skip', name, '(%s)' % e)
             except Exception:
                 fails += 1
                 import traceback

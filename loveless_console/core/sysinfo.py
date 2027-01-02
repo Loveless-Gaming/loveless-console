@@ -44,11 +44,10 @@ def find_process(names, cmdline_match=None):
     """
     if not IS_WIN or not names:
         return None
-    want = {n.lower() for n in names}
     out = ''
     for n in names:
         out += run(['tasklist', '/v', '/fi', 'IMAGENAME eq %s' % n, '/fo', 'csv', '/nh'], timeout=10)
-    rows = [r for r in csv.reader(io.StringIO(out)) if len(r) >= 6 and r[0].lower() in want]
+    rows = parse_tasklist(out, names)
     if not rows:
         return None
     cmdlines = {}
@@ -62,17 +61,30 @@ def find_process(names, cmdline_match=None):
             pid, sep, cl = line.partition('|')
             if sep and pid.strip().isdigit():
                 cmdlines[pid.strip()] = cl
-        rows = [r for r in rows if rx.search(cmdlines.get(r[1], ''))]
-    for row in rows:
-        mem = re.sub(r'[^\d]', '', row[4])
-        status = row[5] if len(row) > 5 else ''
-        p = {'pid': int(row[1]), 'name': row[0], 'mem_mb': int(mem) // 1024 if mem else None,
-             'responding': status.lower() not in ('not responding', 'keine rückmeldung', 'ne répond pas', 'no responde'),
-             'status': status}
-        if row[1] in cmdlines:
-            p['cmdline'] = cmdlines[row[1]]
+        rows = [r for r in rows if rx.search(cmdlines.get(str(r['pid']), ''))]
+    for p in rows:
+        if str(p['pid']) in cmdlines:
+            p['cmdline'] = cmdlines[str(p['pid'])]
         return p
     return None
+
+
+# the Status column of tasklist /v for a hung window; English, German, French, Spanish Windows
+NOT_RESPONDING = ('not responding', 'keine rückmeldung', 'ne répond pas', 'no responde')
+
+
+def parse_tasklist(out, names):
+    """tasklist /v /fo csv /nh output -> [dict(pid, name, mem_mb, responding, status)] for the given image names."""
+    want = {n.lower() for n in names}
+    found = []
+    for row in csv.reader(io.StringIO(out)):
+        if len(row) < 6 or row[0].lower() not in want or not row[1].strip().isdigit():
+            continue
+        mem = re.sub(r'[^\d]', '', row[4])
+        status = row[5]
+        found.append({'pid': int(row[1]), 'name': row[0], 'mem_mb': int(mem) // 1024 if mem else None,
+                      'responding': status.strip().lower() not in NOT_RESPONDING, 'status': status})
+    return found
 
 
 class ProcHandle:

@@ -194,10 +194,29 @@ class ConsoleUI:
         self.keys_map = keymap.merge(self.pack.keys)
         self.available = self._available()
         mon.listeners.append(self.on_event)
+        self._launched_at_start = False
         try:
             self.pack.ui_start(self)
         except Exception as e:
-            self.o.setdefault('_ui_start_error', str(e))
+            self.o.setdefault('_ui_start_error', '%s: %s' % (type(e).__name__, e))
+
+    def start_warnings(self):
+        """Lines shown once at start about things that went wrong before the window opened."""
+        err = self.o.get('_ui_start_error')
+        return ['the %s pack could not finish starting (%s); its extra keys may not work' % (self.pack.name, err)] if err else []
+
+    def open_file(self, p, cwd=None):
+        """Open a report or folder, unless --no-open: then only its path is shown."""
+        if self.o.get('no_open'):
+            self.out(self.c('dim', '  (not opened, --no-open) %s' % p))
+            return False
+        return open_path(p, cwd)
+
+    def launch_if_asked(self):
+        """--launch: the same as pressing L, with its launch check and its answer on whether the start worked."""
+        if self.o.get('launch') and not self._launched_at_start:
+            self._launched_at_start = True
+            self.do_launch()
 
     def _available(self):
         p, out = self.pack, set()
@@ -693,7 +712,7 @@ class ConsoleUI:
             fh.write(render_session(self.pack.name, self.report_pm(), m.history.runs()))
         self.out(self.c('grn', '  report written: ' + p))
         if open_it:
-            open_path(p)
+            self.open_file(p)
         return p
 
     def do_share(self):
@@ -702,7 +721,7 @@ class ConsoleUI:
         self.wrap('Your Windows user name, PC name, Steam IDs, e-mail addresses and IP addresses are replaced with placeholders. '
                   'Open report.html and skim it before you post it: the scrubber catches names and paths, not everything you might '
                   'consider private. Post the .zip in the Discord help channel: ' + DISCORD, 4, 'dim')
-        open_path(os.path.dirname(p))
+        self.open_file(os.path.dirname(p))
 
     def do_snapshot(self):
         m = self.mon
@@ -877,7 +896,7 @@ class ConsoleUI:
         self._filter('exclude')
 
     def do_open_data(self):
-        open_path(self.mon.ctx.data_dir)
+        self.open_file(self.mon.ctx.data_dir)
 
     def do_info(self):
         m = self.mon
@@ -906,6 +925,8 @@ class ConsoleUI:
             self.out(self.c('dim', '  made for %s' % p.tied_to))
         if m.ctx.settings_error:
             self.out(self.c('red', '  ' + m.ctx.settings_error))
+        for line in self.start_warnings():
+            self.out(self.c('red', '  ' + line))
         if self.updates:
             for col, line in self.updates.news():
                 self.out(self.c(col, '  ' + line))
@@ -923,6 +944,7 @@ class ConsoleUI:
         m.start_background_pollers()
         m.start_preflight()
         self.out(self.c('dim', '  ? for keys. Start the game whenever you like%s.\n' % (' (or press L)' if 'launch' in self.available else '')))
+        self.launch_if_asked()
         last_status, errors = 0, 0
         works_from = time.time() + 5
         if self.updates:

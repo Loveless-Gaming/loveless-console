@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game fs25 %*
+"%~dp0Loveless Console.bat" --game fs25 %*

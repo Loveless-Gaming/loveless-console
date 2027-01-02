@@ -21,6 +21,9 @@ def norm_key(rule_id, text):
 # Exit codes that are no crash when the log itself shows a normal shutdown: -1 (0xFFFFFFFF) is what some Unity games
 # (Sons of the Forest on every quit) return from a clean exit. Without a clean log it still counts as a crash.
 CLEAN_LOG_EXIT_CODES = (0xFFFFFFFF,)
+# below 0xC0000000 but still a crash: a breakpoint (int 3, an assert in a release build) and the graphics device removed or
+# reset (DXGI). sysinfo.EXIT_CODES names them; before the 2026-12-31 audit they counted as 'problems', or 'clean'.
+CRASH_EXIT_CODES = (0x80000003, 0x887A0005, 0x887A0006, 0x887A0007)
 
 class Group:
     """One kind of problem in this session, counted."""
@@ -116,8 +119,15 @@ class Analyzer:
     def __init__(self, rules, known=None, ignore=None, expected=None):
         self.rules = rules
         self.known = set(known or ())
+        # each entry is tried as a rule id and as a regex: the setting says "rule ids or regexes", and a plain word
+        # such as "Missing" is both (before the 2026-12-31 audit it was taken as an id only and hid nothing)
         self.ignore_ids = {x for x in (ignore or []) if re.fullmatch(r'[\w.\-]+', x)}
-        self.ignore_res = [re.compile(x, re.I) for x in (ignore or []) if x not in self.ignore_ids]
+        self.ignore_res = []
+        for x in ignore or []:
+            try:
+                self.ignore_res.append(re.compile(x, re.I))
+            except re.error:
+                pass
         self.expected = expected or {}
         self.labels = dict(self.PHASES)
         self.labels.setdefault('closed', 'Closed')
@@ -215,7 +225,9 @@ class Analyzer:
                 e = self.set_phase(ph, sec)
                 if e:
                     evs.append(e)
-        if self.clean_re is not None and self.clean_re.search(body):
+        stale = bool(self.not_before and sec is not None and sec > 1e9 and sec < self.not_before)
+        if self.clean_re is not None and self.clean_re.search(body) and not stale:
+            # a clean shutdown stamped before this run's process started belongs to an older run in an appended log
             self.clean = True
             e = self.set_phase('closed', sec)
             if e:
@@ -348,6 +360,8 @@ class Analyzer:
             if ph not in ('crashed', 'closed', 'closing'):
                 return None
             sec = cur
+        if self.clean and ph not in ('closed', 'closing', 'crashed'):
+            self.clean = False              # the game went on after a clean shutdown: that one was an earlier run's
         self.phase = ph
         self.phase_log.append((ph, sec, time.time()))
         ev = ('phase', {'phase': ph, 'label': self.labels.get(ph, ph), 'sec': sec})
@@ -392,7 +406,7 @@ class Analyzer:
         if dumps:
             return 'crash', 'A crash dump was written.'
         code = None if exit_code is None else exit_code & 0xFFFFFFFF
-        if code is not None and code >= 0xC0000000 and not (self.clean and code in CLEAN_LOG_EXIT_CODES):
+        if code is not None and (code >= 0xC0000000 or code in CRASH_EXIT_CODES) and not (self.clean and code in CLEAN_LOG_EXIT_CODES):
             from .sysinfo import describe_exit
             return 'crash', 'The game died with %s in phase "%s".' % (describe_exit(exit_code), self.labels.get(self.phase, self.phase))
         if self.clean or exit_code == 0:

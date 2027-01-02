@@ -4,7 +4,7 @@
 import importlib, pkgutil
 
 
-def all_packs(include_unfinished=True):
+def all_packs():
     """{id: Pack class}, in name order. Packs that fail to import are reported, not fatal."""
     out, errors = {}, {}
     for m in pkgutil.iter_modules(__path__):
@@ -15,8 +15,7 @@ def all_packs(include_unfinished=True):
         except Exception as e:
             errors[m.name] = '%s: %s' % (type(e).__name__, e)
             continue
-        if include_unfinished or cls.status == 'done':
-            out[cls.id] = cls
+        out[cls.id] = cls
     all_packs.errors = errors
     return dict(sorted(out.items(), key=lambda kv: kv[1].name.lower()))
 

@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game sttc %*
+"%~dp0Loveless Console.bat" --game sttc %*

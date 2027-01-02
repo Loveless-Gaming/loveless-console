@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game sims3 %*
+"%~dp0Loveless Console.bat" --game sims3 %*

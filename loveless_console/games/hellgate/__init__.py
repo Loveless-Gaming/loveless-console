@@ -29,7 +29,7 @@ MP20 = 'mp_hellgate_1.10.180.3416_1.0.86.4580'
 TCV4_SP = 'sp_hellgate_1.10.180.3416_1.0.86.4580'
 EXES = ['hellgate_sp_dx9_x64.exe', 'hellgate_sp_dx10_x64.exe', 'hellgate_sp_dx9_x86.exe', 'hellgate_sp_dx10_x86.exe']
 SKIP_LOGS = ('NODIRECT',)       # repeats ERR's missing files
-QUIT_CRASH = 0x360c4             # hellgate_sp_dx10_x64.exe (SP 1.2 build): 59 of 69 real dumps, right after leaving the world
+QUIT_CRASH = 0x360c4             # hellgate_sp_dx10_x64.exe (SP 1.2 build): 59 of 69 real dumps on one PC, right after leaving the world
 # The same instruction in the DX9 exe (SP 1.2 build): a shutdown loop that frees a hash table's buckets reads a bucket
 # pointer that holds string data (seen 2026-11-24: rbx=0x006e004500000007, UTF-16 'E','n'). Renderer-independent.
 QUIT_CRASHES = {'hellgate_sp_dx10_x64.exe': QUIT_CRASH, 'hellgate_sp_dx9_x64.exe': 0x36174}
@@ -312,8 +312,8 @@ class Pack(GamePack):
          'Hellgate: the known crash when the game shuts down after leaving the world',
          'Both the DX9 and DX10 x64 games crash at the same instruction while freeing a data table at shutdown, about 2-3 '
          'seconds after the log said "Game server detached", which is when the character is saved. It is a bug in the 2008 '
-         'game (memory already freed or overwritten), not a mod conflict and not hardware. On the old installs it was 59 of 69 '
-         'crashes.',
+         'game (memory already freed or overwritten), not a mod conflict and not hardware. On the one PC this pack was built '
+         'on, it was 59 of 69 crash dumps.',
          'Nothing to fix in settings: the save is written before it. Check that the save time is before the crash '
          '(B keeps copies). Only worry if a crash comes while still in the world.'),
         ('HG-ptr', lambda d: is_ptr_crash(dump_exe(d), d.get('offset')),

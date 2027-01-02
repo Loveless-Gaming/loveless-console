@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game goingmedieval %*
+"%~dp0Loveless Console.bat" --game goingmedieval %*

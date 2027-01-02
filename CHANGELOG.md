@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.1.1
+
+A bug-fix release, from our own audit of 2026-12-31.
+
+- **A run is no longer called clean because of an older run.** A "clean exit" line left in the log by an earlier session no longer counts for the run you just played.
+- **More crashes are named as crashes:** a BREAKPOINT exit and a graphics-driver "device removed" exit (`DXGI_ERROR_DEVICE_REMOVED` and its neighbours). Elden Ring's quit-save rule still turns a BREAKPOINT right after saving into a clean quit.
+- **One unreadable crash dump no longer hides the others.**
+- **History and the video memory ledger are never overwritten after a failed read.** A damaged file is kept aside as `<name>.broken-<date>` and a new one is started. Every write goes to a temporary file first.
+- **Old runs that closed normally with exit code -1 show as clean,** and a run written twice shows once.
+- **A log the game rewrites with the same first lines is noticed** and read again from the start.
+- **G.A.M.M.A.:** a shader error logged with only a line number (`(23,2-32): error X3017: ...`, no file name) is read as the crash it is. Before, such a crash got no cause.
+- **Cyberpunk 2077:** patch 2.51 is an error only while your RED4ext is 1.31.1, the version that can't hook it. With a newer RED4ext it is a warning to check RED4ext's release notes.
+- **Terraria:** a mod with a damaged Info entry still counts as installed (it is reported, with a fix), and a crafted entry can't use up memory.
+- **State of Decay 2:** a damaged or crafted `.pak` index is refused at once.
+- **Farming Simulator 25:** `P` / `--plan` appear only when a modpack plan is set.
+- **Options:** `--no-open` stops every report and folder from opening. `--launch` goes through the same check as `L` and says whether the start worked. A pack that fails to start says so. `"min_ingame_s"` in `settings.json` is used.
+- **Updates:** a new version that quits within 5 seconds of its first start is not kept as working. `--updates` in a copy without the updater says so.
+- The per-game `.bat` files work from a folder with `%` in its name.
+
+**Coming from 2.1.0:** nothing to do. The console finds 2.1.1 by itself, checks the Loveless Gaming signature, and switches at the next start. **Coming from 2.0.0:** see the note under 2.1.0.
+
 ## 2.1.0
 
 - **Hellgate: London has a character editor (`E`).** It changes palladium, unspent stat and skill points, accuracy, strength, stamina and willpower. It works only while the game is closed, shows every change before it writes, and keeps a copy of the save from before. A save it does not fully understand is refused.

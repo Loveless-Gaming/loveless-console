@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game sotf %*
+"%~dp0Loveless Console.bat" --game sotf %*

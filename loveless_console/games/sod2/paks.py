@@ -108,6 +108,8 @@ def pak_footer(path):
 def _fstr(b, o):
     n = struct.unpack_from('<i', b, o)[0]
     o += 4
+    if abs(n) > len(b) - o + 2:
+        raise struct.error('string length %d past the end' % n)
     if n < 0:
         s = b[o:o - 2 * n].decode('utf-16-le', 'replace')
         o += -2 * n
@@ -134,8 +136,12 @@ def pak_index(path):
         mount, o = _fstr(b, 0)
         cnt = struct.unpack_from('<i', b, o)[0]
         o += 4
+        # an entry takes at least 53 bytes; a crafted index must not make the reader loop or fill memory
+        if cnt < 0 or cnt > (len(b) - o) // 53 + 1:
+            raise ValueError('index claims %d entries in %d bytes' % (cnt, len(b)))
         out = []
         for _ in range(cnt):
+            start = o
             name, o = _fstr(b, o)
             _, esz, _, meth = struct.unpack_from('<qqqi', b, o)
             o += 28
@@ -144,8 +150,12 @@ def pak_index(path):
             if ver >= 3:
                 if meth != 0:
                     nb = struct.unpack_from('<i', b, o)[0]
+                    if nb < 0 or 16 * nb > len(b) - o:
+                        raise ValueError('bad block count %d' % nb)
                     o += 4 + 16 * nb
                 o += 5
+            if o <= start or o > len(b):
+                raise ValueError('index entry out of bounds')
             out.append((name, esz, h.hex()))
     except struct.error as e:
         raise ValueError('index unreadable (%s)' % e)

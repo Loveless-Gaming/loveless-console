@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Loveless Gaming
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run history: one line per play session."""
-from .util import load_json, save_json, fmt_dur
+from .util import load_json, load_json_kept, save_json, fmt_dur
 
 
 class History:
@@ -10,10 +10,19 @@ class History:
         self.keep = keep
 
     def runs(self):
-        return [ended(r) for r in load_json(self.path, []) or []]
+        """As shown: each row read with today's rules (ended, regrade) and one run recorded twice shown once. The file
+        itself is left as it is."""
+        out = []
+        for r in load_json(self.path, []) or []:
+            r = regrade(ended(r))
+            if out and same_run(out[-1], r):
+                out[-1] = r                          # the later row is the finished one
+            else:
+                out.append(r)
+        return out
 
     def add(self, run):
-        runs = load_json(self.path, []) or []            # as recorded, not as shown
+        runs = load_json_kept(self.path, []) or []       # as recorded, not as shown; a failed read raises
         runs.append(run)
         save_json(self.path, runs[-self.keep:])
 
@@ -46,6 +55,32 @@ def ended(run):
     clean = 'closed' in (run.get('phases') or []) or run.get('exit_code') == 0
     return dict(run, verdict='clean' if clean else 'unknown',
                 cause='Closed normally.' if clean else 'How this run ended was not recorded.')
+
+
+def regrade(run):
+    """A row written before the core knew that exit code -1 (0xFFFFFFFF) after a logged clean shutdown is a normal quit
+    (Sons of the Forest ends every run that way): with the log's close, no dump and that code, it reads clean now."""
+    code = run.get('exit_code')
+    if run.get('verdict') != 'crash' or code is None or (code & 0xFFFFFFFF) != 0xFFFFFFFF or run.get('dumps') \
+            or 'closed' not in (run.get('phases') or []) or run.get('hang') or run.get('fatal'):
+        return run
+    return dict(run, verdict='clean', regraded=True,
+                cause='Closed normally. The exit code was -1 (0xFFFFFFFF) after a normal shutdown in the log: not a crash.')
+
+
+def same_run(a, b):
+    """Two rows that are one run written twice: the same length and time in game to the millisecond, and the second row
+    starts while the first run was still going (Going Medieval 2026-12-20: 18:09:36 and 18:16:58, both 2093.383 s)."""
+    import datetime
+    da, db = a.get('duration'), b.get('duration')
+    if da is None or db is None or da <= 0 or round(da, 3) != round(db, 3) \
+            or round(a.get('ingame_s') or 0, 3) != round(b.get('ingame_s') or 0, 3):
+        return False
+    try:
+        t = [datetime.datetime.strptime(str(x.get('start')), '%Y-%m-%d %H:%M:%S') for x in (a, b)]
+    except ValueError:
+        return False
+    return 0 <= (t[1] - t[0]).total_seconds() < da
 
 
 def verdict_label(run):

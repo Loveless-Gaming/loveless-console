@@ -31,8 +31,10 @@ RULES = [
     Rule('fatal.ltxkey', r"Can't find variable ([^\s]+) in \[([^\]]+)\]", 'fatal', 'crash', 'Missing config key',
          explain='Section [{1}] is missing the key "{0}" that the engine or a script needs.',
          fix='Check which mods edit [{1}] (pre-flight cross-reference). A DLTX patch adding the key, or fixing load order, resolves it.'),
-    Rule('fatal.shader', r'(\S+\.(?:ps|vs|gs|cs|hs|ds|h))\((\d+)[^)]*\):\s*error\s+(X\d+):\s*(.*)', 'fatal', 'crash', 'Shader compile error',
-         explain='Shader file {0} line {1} failed to compile ({2}: {3}). The game cannot render and stops.',
+    # The file name is optional: the real 2026-12-19 X3017 crash logged only "(23,2-32): error X3017: ..."
+    Rule('fatal.shader', r'(?:(\S+\.(?:ps|vs|gs|cs|hs|ds|h|hlsl)))?\((\d+)[,\d\-]*\):\s*error\s+(X\d+):\s*(.*)', 'fatal', 'crash', 'Shader compile error',
+         explain='A shader failed to compile at {0}({1}): {2} {3}. The game cannot render and stops. (When the file shows as "?", '
+                 'the log gave only a line number: the shader being compiled just before it in the log is the one.)',
          fix='Usually two shader mods mixed: an older file overriding a newer one, or a file including something no mod ships. Hide the stale file in MO2 (Filetree > Hide) instead of disabling the whole mod; then clear appdata\\shaders_cache\\r4 ONLY.'),
     Rule('fatal.oom', r'out of memory|bad_alloc|Not enough storage|Memory allocation failed|E_OUTOFMEMORY', 'fatal', 'crash', 'Out of memory',
          explain='The game ran out of RAM or address space.',

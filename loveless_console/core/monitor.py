@@ -186,6 +186,13 @@ class Monitor:
                               'kept in the history as "unknown"' % added)
         return added
 
+    def good_after_s(self):
+        """Seconds in game without a crash that make a run good: "min_ingame_s" in settings (LoreRim writes one), else the pack's."""
+        try:
+            return float(self.ctx.settings.get('min_ingame_s') or self.pack.min_ingame_s)
+        except (TypeError, ValueError):
+            return self.pack.min_ingame_s
+
     def attach_existing(self):
         """At console start: is the game running (read its logs live) or is this an old session (summarise it)?"""
         try:
@@ -545,7 +552,7 @@ class Monitor:
         st = self.ctx.settings
         if not st.get('hang_dump') or hung < (st.get('hang_dump_after_s') or 30) or p['pid'] in self._hang_dumped:
             return
-        if not self.session or self.o.get('no_hang_dump'):
+        if not self.session:
             return
         self._hang_dumped.add(p['pid'])
         path = os.path.join(self.session.dir, 'dumps', 'hang_%s_%s.dmp' % (
@@ -749,7 +756,7 @@ class Monitor:
             not_good = 'the game ran for %ds, so this log is from an older run' % wall
         if not_good:
             run['not_blessed'] = not_good
-        if fp and not not_good and is_good_run(run, self.pack.min_ingame_s):
+        if fp and not not_good and is_good_run(run, self.good_after_s()):
             self.baseline.bless(fp, reason='auto: good run %s' % run['start'])
             run['blessed'] = True
         self.history.add(run)

@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game cyberpunk %*
+"%~dp0Loveless Console.bat" --game cyberpunk %*

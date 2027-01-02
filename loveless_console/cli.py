@@ -17,6 +17,9 @@ LIVE_OPTIONS = {'--game', '--online', '--launch', '--dev', '--raw', '--min-level
                 '--no-open', '--no-archive', '--no-saves', '--no-gpu', '--no-events', '--no-preflight', '--nocolor',
                 '--data-dir', '--path'}
 UPDATE_WORDS = ['status', 'now', 'on', 'off', 'back']
+# A version on trial (just updated to) takes over only after it ran this long: q at once, a wrong option or sys.exit in
+# the first seconds must not make it the one the .bat files start (2026-12-31 audit). The live loop confirms at 5 s too.
+TRIAL_OK_S = 5
 
 
 class Parser(argparse.ArgumentParser):
@@ -231,8 +234,15 @@ def look_for_a_fix(up):
         pass
 
 
+def confirm_if_proven(up, t0):
+    """A normal start keeps its version in order at once; a trial only once it ran TRIAL_OK_S seconds."""
+    if up and (not up.trial_from or time.time() - t0 >= TRIAL_OK_S):
+        up.confirm()
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    t0 = time.time()
     from .games import all_packs
     from .core.config import Ctx, default_data_root
     packs = all_packs()
@@ -241,8 +251,7 @@ def main(argv=None):
     first.add_argument('--data-dir')
     first.add_argument('--list', action='store_true')
     first.add_argument('-h', '--help', action='store_true')
-    if channel.UPDATES:
-        add_updates_option(first)
+    add_updates_option(first)              # always: a copy without the updater answers that it does not update itself
     first.add_argument('--version', action='version', version='%s %s' % (BRAND, VERSION))   # no game menu first
     pre, _ = first.parse_known_args(argv)
     data_root = pre.data_dir or default_data_root()
@@ -270,16 +279,14 @@ def main(argv=None):
         return 0
     try:
         rc = start_game(packs, pre, argv, data_root, up)
-    except (SystemExit, KeyboardInterrupt):  # a message for the player or Ctrl+C: the program itself works
-        if up:
-            up.confirm()
+    except (SystemExit, KeyboardInterrupt):  # a message for the player or Ctrl+C: the program itself works, if it ran a while
+        confirm_if_proven(up, t0)
         raise
     except Exception:
         if up:
             look_for_a_fix(up)
         raise
-    if up:
-        up.confirm()
+    confirm_if_proven(up, t0)
     return rc
 
 
@@ -321,7 +328,7 @@ def run_mode(pack, a, updates=None):
     from .core import dumps, sysinfo, report, vram
     ctx = pack.ctx
     opts = {k: getattr(a, k) for k in ('dev', 'raw', 'min_level', 'include', 'exclude', 'from_start', 'no_archive', 'no_saves',
-                                        'no_gpu', 'no_events', 'no_preflight', 'nocolor')}
+                                        'no_gpu', 'no_events', 'no_preflight', 'nocolor', 'no_open', 'launch')}
     enable_vt('%s: %s' % (pack.short, BRAND))
     color = not a.nocolor and (IS_WIN or sys.stdout.isatty())
 
@@ -501,13 +508,7 @@ def run_mode(pack, a, updates=None):
     if a.tail:
         return tail_mode(pack, a, color)
 
-    if a.launch:
-        t = pack.launch_target()
-        if t:
-            open_path(t, pack.launch_cwd())
-        else:
-            say('%s cannot be started from here; start it as usual.' % pack.name)
-    mon = Monitor(pack, opts)
+    mon = Monitor(pack, opts)          # --launch: the console starts the game itself, as L does (launch check included)
     ConsoleUI(mon, dict(opts, updates=updates)).run()
     return 0
 

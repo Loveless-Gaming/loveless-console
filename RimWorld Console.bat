@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game rimworld %*
+"%~dp0Loveless Console.bat" --game rimworld %*

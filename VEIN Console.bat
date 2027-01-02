@@ -1,1 +1,1 @@
-call "%~dp0Loveless Console.bat" --game vein %*
+"%~dp0Loveless Console.bat" --game vein %*

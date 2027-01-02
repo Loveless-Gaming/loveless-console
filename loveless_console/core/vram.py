@@ -7,7 +7,7 @@ shows), read by one long-running PowerShell Get-Counter. If that fails, nvidia-s
 """
 import os, json, time, threading, subprocess, statistics, base64
 
-from .util import IS_WIN, gb, load_json, save_json
+from .util import IS_WIN, gb, load_json, load_json_kept, save_json
 from . import sysinfo
 
 PS_SCRIPT = r'''
@@ -175,7 +175,7 @@ class Ledger:
         return load_json(self.path, []) or []
 
     def add(self, row):
-        rows = self.rows()
+        rows = load_json_kept(self.path, []) or []        # a failed read raises instead of starting over
         rows.append(row)
         save_json(self.path, rows[-300:])
 

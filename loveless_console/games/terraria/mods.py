@@ -25,6 +25,9 @@ def _read7(f):
     return f.read(n).decode('utf-8', 'replace')
 
 
+INFO_MAX = 1 << 20
+
+
 def read_tmod(path, info=False):
     """-> {'name','ver','tml','path','refs','weak','disp'} from a .tmod header, or None.
 
@@ -48,11 +51,19 @@ def read_tmod(path, info=False):
             off = f.tell()
             for fn, ln, cl in entries:
                 if fn == 'Info':
-                    f.seek(off)
-                    raw = f.read(cl)
-                    if cl != ln:
-                        raw = zlib.decompress(raw, -15)
-                    _parse_info(io.BytesIO(raw), r)
+                    # a damaged or crafted Info entry keeps the mod in the list (it is installed), marked info_error,
+                    # and it may inflate to 1 MiB at most (a real one is a few hundred bytes)
+                    try:
+                        f.seek(off)
+                        raw = f.read(cl)
+                        if cl != ln:
+                            z = zlib.decompressobj(-15)
+                            raw = z.decompress(raw, INFO_MAX)
+                            if z.unconsumed_tail or len(raw) >= INFO_MAX:
+                                raise ValueError('the Info entry inflates past %d bytes' % INFO_MAX)
+                        _parse_info(io.BytesIO(raw), r)
+                    except (EOFError, ValueError, struct.error, zlib.error, MemoryError) as e:
+                        r['info_error'] = str(e) or type(e).__name__
                     break
                 off += cl
             return r
